@@ -396,10 +396,30 @@ function regelFor(t){ const s = String(t || '').toLowerCase(); return D.regeln.f
 function applyAuto(b){
   const txt = (b.partner || '') + ' ' + (b.text || '');
   const f = festFromText(txt);
-  if(f){ b.festId = f.id; b.bereich = festBereich(f); b.autoFest = true; }
+  if(f){ b.festId = f.id; b.bereich = festBereich(f); b.autoFest = true;
+    const kn = b.bereich === 'wgb' ? (richtung(b) === 'E' ? 'Erlöse Feste' : 'Festkosten') : (richtung(b) === 'E' ? 'Einnahmen interne Feste' : 'Ausgaben interne Feste');
+    const kk = D.kategorien.find(k => k.bereich === b.bereich && k.name === kn) || (b.bereich === 'wgb' && richtung(b) === 'A' && D.kategorien.find(k => k.bereich === 'wgb' && k.name === 'Wareneinkauf Feste'));
+    if(kk && !b.kategorie) b.kategorie = kk.id; }
   const r = regelFor(txt);
-  if(r){ if(!b.bereich) b.bereich = r.bereich || null; if(!b.kategorie && r.kategorie) b.kategorie = r.kategorie; if(r.keinBeleg) b.keinBeleg = true; b.regel = r.id; }
+  if(r){ if(!b.bereich) b.bereich = r.bereich || null; const rk = byId('kategorien', r.kategorie); if(!b.kategorie && rk && rk.bereich === b.bereich) b.kategorie = rk.id; if(r.keinBeleg && !b.festId) b.keinBeleg = true; b.regel = r.id; }
+  if(!b.bereich){ const l = lernVorschlag(b); if(l){ b.bereich = l.bereich; b.kategorie = l.kategorie; if(l.keinBeleg) b.keinBeleg = true; b.autoLern = true; } }
   return b;
+}
+/* Maschinelles Erkennen: gleicher Zahlungsbeteiligter wie früher → gleiche Zuordnung.
+   Gleicher Betrag zählt stärker (z. B. Miete Feuerwehrhaus 80 €). Fest-Buchungen werden nicht gelernt. */
+const normName = s => ' ' + String(s || '').toLowerCase().replace(/[^a-z0-9äöüß]+/g, ' ').replace(/ (gmbh|co|kg|ohg|ag|ev|e v|inh|inhaber|und|dtschl|deutschland) /g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+function nameGleich(a, b){ a = normName(a).trim(); b = normName(b).trim(); if(a.length < 4 || b.length < 4) return false; return a === b || (Math.min(a.length, b.length) >= 6 && (a.includes(b) || b.includes(a))); }
+function lernVorschlag(b){
+  if(!b.partner) return null;
+  const hist = D.buchungen.filter(o => o !== b && o.id !== b.id && !o.stornoVon && !o.storniertDurch && !o.festId && o.bereich && richtung(o) === richtung(b) && nameGleich(o.partner, b.partner));
+  if(!hist.length) return null;
+  const gleich = hist.filter(o => Math.abs(Math.abs(o.betrag) - Math.abs(b.betrag)) < 0.005);
+  const pool = gleich.length ? gleich : hist;
+  const cnt = {}; for(const o of pool){ const k = o.bereich + '|' + (o.kategorie || ''); cnt[k] = (cnt[k] || 0) + 1; }
+  const [best, n] = Object.entries(cnt).sort((x, y) => y[1] - x[1])[0];
+  if(n / pool.length < 0.75) return null;
+  const [bereich, kategorie] = best.split('|'); const ref = pool.filter(o => o.bereich + '|' + (o.kategorie || '') === best);
+  return { bereich, kategorie: kategorie || null, keinBeleg: ref.every(o => o.keinBeleg), n: ref.length };
 }
 
 /* --- USt --- */
@@ -431,7 +451,7 @@ function ergebnis(list){
   for(const b of list){
     const ber = bereichOf(b) || '_ohne', o = out[ber], k = b.kategorie || '_';
     o.kats[k] = o.kats[k] || { ein:0, aus:0 };
-    if(b.betrag >= 0){ o.ein += b.betrag; o.kats[k].ein += b.betrag; } else { o.aus += -b.betrag; o.kats[k].aus += -b.betrag; }
+    if(richtung(b) === 'E'){ o.ein += b.betrag; o.kats[k].ein += b.betrag; } else { o.aus += -b.betrag; o.kats[k].aus += -b.betrag; }
   }
   return out;
 }
@@ -439,7 +459,7 @@ function festErgebnis(f){
   const list = D.buchungen.filter(b => b.festId === f.id);
   let ein = 0, aus = 0, ust = 0, vst = 0;
   for(const b of list){
-    if(b.betrag >= 0) ein += b.betrag; else aus += -b.betrag;
+    if(richtung(b) === 'E') ein += b.betrag; else aus += -b.betrag;
     if(steuerPflichtig(b)) for(const p of steuerPos(b)){ const c = posCalc(p), v = vorzeichen(b); if(richtung(b) === 'E') ust += v*c.st; else vst += v*c.st; }
   }
   return { list, ein:r2(ein), aus:r2(aus), erg:r2(ein-aus), ust:r2(ust), vst:r2(vst), netto:r2(ein-aus-ust+vst) };
@@ -605,6 +625,7 @@ function buchTags(b){
   for(const c of checks(b)) if(!(c.k === 'bereich' && !ber)) t.push(`<span class="tag ${c.lvl==='bad'?'t-bad':'t-warn'}">${esc(c.t)}</span>`);
   if(!ber) t.push('<span class="tag t-bad">Bereich fehlt</span>');
   if(b.belegIds?.length) t.push(`<span class="tag t-ok">Beleg ✓</span>`);
+  if(b.autoLern) t.push('<span class="tag t-info">automatisch erkannt</span>');
   if(b.storniertDurch) t.push('<span class="tag t-gray">storniert</span>');
   if(b.stornoVon) t.push('<span class="tag t-gray">Storno</span>');
   return t.join('');
@@ -849,7 +870,7 @@ async function bzApply(silent){
   let steuer = [];
   if(wgb){ steuer = F.pos.map(p => ({ satz:+p.satz, brutto: r2(parseNum(p.brutto)) })).filter(p => p.brutto > 0); if(!silent && Math.abs(r2(steuer.reduce((a,p) => a + p.brutto, 0)) - Math.abs(b.betrag)) > 0.009) { alert('Die Steuerpositionen ergeben nicht den Betrag.'); return false; } }
   const vorher = JSON.stringify([b.bereich, b.kategorie, b.festId, b.steuer, b.keinBeleg, b.notiz]);
-  b.bereich = F.bereich || null; b.kategorie = F.kategorie || null; if(b.festId !== (F.festId || null)) b.autoFest = false; b.festId = F.festId || null; b.steuer = steuer; b.keinBeleg = !!F.keinBeleg; b.notiz = F.notiz || '';
+  b.bereich = F.bereich || null; b.kategorie = F.kategorie || null; if(b.festId !== (F.festId || null)) b.autoFest = false; b.autoLern = false; b.festId = F.festId || null; b.steuer = steuer; b.keinBeleg = !!F.keinBeleg; b.notiz = F.notiz || '';
   if(JSON.stringify([b.bereich, b.kategorie, b.festId, b.steuer, b.keinBeleg, b.notiz]) !== vorher) await save('buchungen', b, 'Zuordnung geändert: ' + (BER[b.bereich]?.kurz || '–') + ' / ' + (katOf(b)?.name || '–') + (b.festId ? ' / ' + (byId('feste', b.festId)?.name) : ''));
   return true;
 }
@@ -950,7 +971,7 @@ VIEWS.bank = () => {
   const list = yearBuchungen(y).filter(b => kont ? b.konto === kont.id : true); // "alle" = alle Konten inkl. Kasse
   const f = S.bankFilter, q = (S.bankSuche || '').toLowerCase();
   const has = (b, k) => checks(b).some(c => c.k === k);
-  const flt = { offen: b => checks(b).some(c => c.lvl === 'bad'), ohneBereich: b => has(b,'bereich'), ohneBeleg: b => has(b,'beleg'), steuer: b => has(b,'steuer'), '': () => true };
+  const flt = { offen: b => checks(b).some(c => c.lvl === 'bad'), auto: b => b.autoLern, ohneBereich: b => has(b,'bereich'), ohneBeleg: b => has(b,'beleg'), steuer: b => has(b,'steuer'), '': () => true };
   const counts = Object.fromEntries(Object.entries(flt).map(([k,fn]) => [k, list.filter(fn).length]));
   let shown = list.filter(flt[f] || flt['']);
   if(q) shown = shown.filter(b => [b.partner, b.text, fmt(Math.abs(b.betrag)), b.unr].join(' ').toLowerCase().includes(q));
@@ -958,7 +979,7 @@ VIEWS.bank = () => {
   return `<div class="top"><div><div class="lbl">Bankumsätze ${y}</div><h1>${kont ? esc(kont.name) : 'Alle Konten'}</h1>${kont ? `<div class="small mut">Saldo laut App: <b>${eur(kontoSaldo(kont))}</b> – bitte mit dem Kontoauszug vergleichen</div>` : ''}</div>
     <div class="acts"><button class="btn dark" data-a="csvImport">${ic('up')} CSV importieren</button><button class="btn" data-a="bankManuell">+ Umsatz manuell</button></div></div>
     <div class="row wrap" style="margin-bottom:10px">${konten.length > 1 || S.bankKonto === 'alle' ? `<select style="max-width:240px" data-a="bankKonto">${opt('alle','Alle Konten (inkl. Kasse)', S.bankKonto)}${konten.map(k => opt(k.id, k.name, S.bankKonto)).join('')}</select>` : ''}
-    <div class="chips">${[['offen','Offen'],['ohneBeleg','Ohne Beleg'],['ohneBereich','Ohne Bereich'],['steuer','Steuer prüfen'],['','Alle']].map(([k,l]) => `<button class="chip ${f===k?'on':''}" data-a="bankF" data-v="${k}">${l} ${counts[k]}</button>`).join('')}</div>
+    <div class="chips">${[['offen','Offen'],['auto','Automatisch erkannt'],['ohneBeleg','Ohne Beleg'],['ohneBereich','Ohne Bereich'],['steuer','Steuer prüfen'],['','Alle']].map(([k,l]) => `<button class="chip ${f===k?'on':''}" data-a="bankF" data-v="${k}">${l} ${counts[k]}</button>`).join('')}</div>
     <input class="f1" style="max-width:340px" type="search" id="bkSuche" placeholder="Suche" value="${esc(S.bankSuche)}"></div>
     ${shown.length ? `<div class="list">${shown.slice(0,500).map(b => buchLi(b, vorschlagTag(b))).join('')}</div>` : `<div class="card empty">${list.length ? 'Nichts offen – alles zugeordnet.' : 'Noch keine Umsätze. Lade eine CSV-Datei aus dem Onlinebanking hoch.'}</div>`}`;
 };
@@ -1051,7 +1072,15 @@ function csvRender(){
   const { h, out, bad } = csvParsed();
   const seen = {}; let neu = 0, dup = 0;
   const existing = new Set(D.buchungen.filter(b => b.konto === F.konto && b.importHash).map(b => b.importHash));
-  for(const x of out){ const base = importHash(F.konto, x); seen[base] = (seen[base] || 0) + 1; x.hash = base + '#' + seen[base]; if(existing.has(x.hash)) { x.dup = true; dup++; } else neu++; }
+  const offen = D.buchungen.filter(b => b.konto === F.konto && !b.importHash && !b.stornoVon); const vergeben = new Set(); let abgl = 0;
+  for(const x of out){
+    const base = importHash(F.konto, x); seen[base] = (seen[base] || 0) + 1; x.hash = base + '#' + seen[base]; x.match = null;
+    if(existing.has(x.hash)) { x.dup = true; dup++; continue; }
+    const m = offen.filter(b => !vergeben.has(b.id) && Math.abs(b.betrag - x.betrag) < 0.005 && Math.abs(new Date(b.datum) - new Date(x.datum)) <= 4 * 864e5)
+      .sort((a, b) => Math.abs(new Date(a.datum) - new Date(x.datum)) - Math.abs(new Date(b.datum) - new Date(x.datum)) || (nameGleich(b.partner, x.partner) - nameGleich(a.partner, x.partner)))[0];
+    if(m){ vergeben.add(m.id); x.match = m.id; x.dup = true; abgl++; } else neu++;
+  }
+  F.abgl = abgl;
   F.preview = out;
   const sel = (k, label, optional) => `<label class="field"><span>${label}</span><select data-a="csvMap" data-k="${k}">${optional ? opt(-1, '– nicht vorhanden –', F.map[k]) : ''}${h.map((c,i) => opt(i, c || ('Spalte ' + (i+1)), F.map[k])).join('')}</select></label>`;
   return { title: 'CSV importieren', wide: true, body: `<div class="stack">
@@ -1061,26 +1090,27 @@ function csvRender(){
       <label class="field"><span>Kopfzeile ist Zeile</span><input type="number" min="1" value="${F.hdr + 1}" data-a="csvHdr" data-change="1"></label>
       ${sel('datum','Buchungsdatum')}${sel('betrag','Betrag (mit Vorzeichen)', true)}${F.map.betrag < 0 ? sel('soll','Soll / Belastung', true) + sel('haben','Haben / Gutschrift', true) : ''}${sel('name','Name / Auftraggeber', true)}${sel('zweck','Verwendungszweck', true)}
     </div></div>
-    <div class="note ${neu ? 'info' : 'warn'}"><b>${neu} neue Umsätze</b> · ${dup} bereits importiert (werden übersprungen)${bad.length ? ' · ' + bad.length + ' Zeilen ohne Datum/Betrag ignoriert' : ''}. Fest-Kürzel im Verwendungszweck und deine Regeln werden automatisch angewendet.</div>
+    <div class="note ${neu || F.abgl ? 'info' : 'warn'}"><b>${neu} neue Umsätze</b> · ${dup} bereits importiert (werden übersprungen)${F.abgl ? ` · <b>${F.abgl} schon vorhanden</b> (z. B. aus Excel) – werden nur abgeglichen` : ''}${bad.length ? ' · ' + bad.length + ' Zeilen ohne Datum/Betrag ignoriert' : ''}. Fest-Kürzel im Verwendungszweck und deine Regeln werden automatisch angewendet.</div>
     <div class="scroll"><table class="t"><thead><tr><th>Datum</th><th>Name</th><th>Verwendungszweck</th><th class="num">Betrag</th><th></th></tr></thead><tbody>
-      ${out.slice(0, 12).map(x => `<tr><td>${dDE(x.datum)}</td><td>${esc(x.partner)}</td><td class="small">${esc(x.text.slice(0, 80))}</td><td class="num">${sgn(x.betrag)}</td><td>${x.dup ? '<span class="tag t-gray">vorhanden</span>' : (festFromText(x.partner + ' ' + x.text) ? `<span class="tag t-info">${esc(festFromText(x.partner + ' ' + x.text).kuerzel)}</span>` : '')}</td></tr>`).join('')}
+      ${out.slice(0, 12).map(x => `<tr><td>${dDE(x.datum)}</td><td>${esc(x.partner)}</td><td class="small">${esc(x.text.slice(0, 80))}</td><td class="num">${sgn(x.betrag)}</td><td>${x.match ? '<span class="tag t-ok">abgeglichen</span>' : x.dup ? '<span class="tag t-gray">vorhanden</span>' : (festFromText(x.partner + ' ' + x.text) ? `<span class="tag t-info">${esc(festFromText(x.partner + ' ' + x.text).kuerzel)}</span>` : '')}</td></tr>`).join('')}
     </tbody></table></div>${out.length > 12 ? `<p class="xs mut">… und ${out.length - 12} weitere</p>` : ''}</div>`,
-    foot: `<button class="btn" data-a="closeModal">Abbrechen</button><button class="btn pri" data-a="csvGo" ${neu ? '' : 'disabled'}>${neu} Umsätze importieren</button>` };
+    foot: `<button class="btn" data-a="closeModal">Abbrechen</button><button class="btn pri" data-a="csvGo" ${neu || F.abgl ? '' : 'disabled'}>${neu} Umsätze importieren${F.abgl ? ' · ' + F.abgl + ' abgleichen' : ''}</button>` };
 }
 A.csvMap = el => { F.map[el.dataset.k] = +el.value; if(el.dataset.k === 'betrag' && +el.value < 0 && F.map.soll < 0){ const g = guessMap(F.rows[F.hdr]); F.map.soll = g.soll; F.map.haben = g.haben; } drawModal(); };
 A.csvKonto = el => { F.konto = el.value; drawModal(); };
 A.csvHdr = el => { const n = Math.max(1, Math.min(F.rows.length, parseInt(el.value) || 1)) - 1; F.hdr = n; F.sig = F.rows[n].map(c => c.trim()).join('|'); F.map = guessMap(F.rows[n]); drawModal(); };
 A.csvGo = async () => {
-  const neu = F.preview.filter(x => !x.dup); let fest = 0, regel = 0;
+  const neu = F.preview.filter(x => !x.dup); let fest = 0, regel = 0, lern = 0;
+  for(const x of F.preview.filter(x => x.match)){ const b = byId('buchungen', x.match); if(!b) continue; b.importHash = x.hash; b.bankName = x.partner; b.bankText = x.text; if(!b.text) b.text = x.text; await save('buchungen', b, 'Mit Kontoauszug (CSV) abgeglichen'); }
   for(const x of neu){
     const b = applyAuto({ konto:F.konto, datum:x.datum, betrag:x.betrag, partner:x.partner, text:x.text, quelle:'csv', importHash:x.hash, belegIds:[], festgeschrieben:true, importDatei:F.fileName });
-    if(b.festId) fest++; if(b.regel) regel++;
+    if(b.festId) fest++; if(b.regel) regel++; if(b.autoLern) lern++;
     await save('buchungen', b);
   }
   await logIt('CSV-Import: ' + neu.length + ' Umsätze aus ' + F.fileName, 'buchungen', null);
   SET.csvProfile = SET.csvProfile || {}; SET.csvProfile[F.sig] = { map: F.map, konto: F.konto }; await saveSettings();
   await closeModal(true); S.bankKonto = F.konto || S.bankKonto; S.bankFilter = 'offen';
-  toast(neu.length + ' Umsätze importiert · ' + fest + ' Fest erkannt · ' + regel + ' per Regel'); go('bank');
+  toast(neu.length + ' importiert · ' + fest + ' Fest · ' + regel + ' Regel · ' + lern + ' automatisch erkannt' + (F.abgl ? ' · ' + F.abgl + ' abgeglichen' : ''), 4500); go('bank');
 };
 
 /* =====================================================================
@@ -1182,7 +1212,7 @@ function festDetail(f){
     body = e.list.length ? `<div class="list">${e.list.sort((a,b) => b.datum.localeCompare(a.datum)).map(b => buchLi(b)).join('')}</div>` : '<div class="card empty">Noch keine Umsätze. Bankumsätze mit dem Kürzel werden beim Import zugeordnet; sonst im Umsatz unter „Fest“ setzen.</div>';
     body += `<div class="row" style="margin-top:12px"><button class="btn" data-a="festBeleg">${ic('cam',18)} Beleg für dieses Fest erfassen</button></div>`;
   } else {
-    const ks = {}; for(const b of e.list){ const k = katOf(b)?.name || 'ohne Kategorie'; ks[k] = ks[k] || { ein:0, aus:0 }; if(b.betrag >= 0) ks[k].ein += b.betrag; else ks[k].aus -= b.betrag; }
+    const ks = {}; for(const b of e.list){ const k = katOf(b)?.name || 'ohne Kategorie'; ks[k] = ks[k] || { ein:0, aus:0 }; if(richtung(b) === 'E') ks[k].ein += b.betrag; else ks[k].aus -= b.betrag; }
     body = `<div class="g3">${sumPill('Einnahmen', eur(e.ein), 'pos')}${sumPill('Ausgaben', eur(e.aus))}${sumPill('Ergebnis (brutto)', sgn(e.erg) + ' €', e.erg >= 0 ? 'pos' : '')}</div>
       ${f.art !== 'intern' ? `<div class="card" style="margin-top:12px"><div class="row jb"><span>Umsatzsteuer auf Einnahmen</span><b>−${fmt(e.ust)} €</b></div><div class="row jb"><span>Vorsteuer aus Ausgaben</span><b>+${fmt(e.vst)} €</b></div><div class="row jb" style="font-size:18px;margin-top:6px"><span>Ergebnis netto (nach USt)</span><b class="${e.netto>=0?'pos':''}">${sgn(e.netto)} €</b></div></div>` : '<div class="note info" style="margin-top:12px">Internes Fest: ideeller Bereich, keine Umsatzsteuer.</div>'}
       <div class="scroll" style="margin-top:12px"><table class="t"><thead><tr><th>Kategorie</th><th class="num">Einnahmen</th><th class="num">Ausgaben</th></tr></thead><tbody>${Object.entries(ks).map(([k,v]) => `<tr><td>${esc(k)}</td><td class="num">${fmt(v.ein)}</td><td class="num">${fmt(v.aus)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -1340,7 +1370,7 @@ A.ustCopy = async () => {
 function jhvDaten(y){
   const list = yearBuchungen(y), erg = ergebnis(list);
   const konten = D.konten.map(k => ({ k, anf: kontoSaldo(k, y + '-01-01'), end: kontoSaldo(k, (y+1) + '-01-01') }));
-  const feste = D.feste.map(f => { const L = D.buchungen.filter(b => b.festId === f.id && inYear(b, y)); if(!L.length) return null; let ein = 0, aus = 0; L.forEach(b => b.betrag >= 0 ? ein += b.betrag : aus -= b.betrag); const fe = festErgebnis(f); return { f, ein:r2(ein), aus:r2(aus), netto: fe.netto }; }).filter(Boolean);
+  const feste = D.feste.map(f => { const L = D.buchungen.filter(b => b.festId === f.id && inYear(b, y)); if(!L.length) return null; let ein = 0, aus = 0; L.forEach(b => richtung(b) === 'E' ? ein += b.betrag : aus -= b.betrag); const fe = festErgebnis(f); return { f, ein:r2(ein), aus:r2(aus), netto: fe.netto }; }).filter(Boolean);
   return { list, erg, konten, feste };
 }
 VIEWS.berichte = () => {
@@ -1538,7 +1568,7 @@ VIEWS.pruefung = () => {
   const y = jahr(), all = yearBuchungen(y), list = pruefListe();
   const ok = all.filter(b => b.pruefung?.status === 'ok').length, rf = all.filter(b => b.pruefung?.status === 'rueckfrage').length;
   const pct = all.length ? Math.round(ok / all.length * 100) : 0;
-  let ein = 0, aus = 0; list.forEach(b => b.betrag >= 0 ? ein += b.betrag : aus -= b.betrag);
+  let ein = 0, aus = 0; list.forEach(b => richtung(b) === 'E' ? ein += b.betrag : aus -= b.betrag);
   const st = b => b.pruefung?.status === 'ok' ? '<span class="tag t-ok">geprüft ✓</span>' : b.pruefung?.status === 'rueckfrage' ? `<span class="tag t-warn">Rückfrage</span>` : '<span class="tag t-gray">offen</span>';
   return `<div class="card" style="background:var(--ink);color:#fff;margin-bottom:12px"><div class="row jb wrap"><div><div class="lbl" style="color:#C9CED6">Prüfmodus · ansehen, abhaken, kommentieren</div><h1>Kassenprüfung ${y}</h1></div>
       <div class="row wrap"><button class="btn" data-a="pruefProt">Prüfprotokoll drucken</button><button class="btn ok" data-a="pruefStart" ${list.length ? '' : 'disabled'}>Prüfen: weiter, weiter ›</button></div></div>
