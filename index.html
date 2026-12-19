@@ -121,7 +121,7 @@ table.t tr.click{cursor:pointer}
 #sheet .sh{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 16px;background:#fff;border-radius:16px 16px 0 0;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
 #sheet .sb{padding:16px}
 #sheet .sf{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#fff;border-radius:0 0 16px 16px;border-top:1px solid var(--line);position:sticky;bottom:0}
-#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + env(safe-area-inset-bottom));background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;z-index:80;display:none;max-width:90vw;font-size:15px}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + env(safe-area-inset-bottom));background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;z-index:95;display:none;max-width:90vw;font-size:15px}
 .viewer{background:#E9EBEE;border-radius:12px;min-height:260px;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}
 .viewer img{max-width:100%;max-height:70vh;display:block}
 .viewer iframe{width:100%;height:70vh;border:0;background:#fff}
@@ -142,6 +142,18 @@ table.t tr.click{cursor:pointer}
  #print h1{font-size:18pt}#print h2{font-size:13pt;margin-top:14pt}
  @page{margin:16mm}
 }
+
+#vw{position:fixed;inset:0;background:#23272D;z-index:90;display:none;flex-direction:column}#vw.open{display:flex}
+#vw .vh{flex:none;padding:8px 12px calc(8px + env(safe-area-inset-bottom));color:#fff;background:#23272D;border-top:1px solid #3A4048}
+#vw .vn{display:flex;justify-content:space-between;gap:12px;font-size:13px;margin-bottom:8px}#vw .vname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#vseite{white-space:nowrap;flex:none}
+#vw .vk{display:flex;gap:8px;align-items:center}#vw .vk .btn{flex:none;padding-inline:12px}#vw .vdat{font-size:13px;white-space:nowrap}
+#vw .vb{flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(12px + env(safe-area-inset-top)) 8px 12px;outline:0}
+#vw .vs{margin:0 auto}#vw img{display:block;width:100%;height:auto}#vw .vp{background:#fff;margin-bottom:12px;width:100%}#vw canvas{display:block;width:100%;height:100%}
+#vw .vinfo{color:#fff;text-align:center;padding:60px 20px}#vw .vframe{width:100%;height:calc(100vh - 160px);border:0;background:#fff;display:block}
+@media(max-width:480px){#vw .vk{gap:6px}#vw .vk .btn{padding-inline:10px}}
+.thumb.tap{cursor:zoom-in}.thumb.tap:hover{border-color:var(--ink)}
+.viewer.tap{cursor:zoom-in}.viewer .pv{max-width:100%;max-height:70vh;display:block;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+.kontakt{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:15px}.kontakt dt{color:var(--mut)}.kontakt dd{margin:0;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -150,6 +162,7 @@ table.t tr.click{cursor:pointer}
 <main id="main"><div class="empty">Vereinskasse wird geladen …</div></main>
 </div>
 <div id="ov" role="dialog" aria-modal="true"><div id="sheet"></div></div>
+<div id="vw" role="dialog" aria-modal="true" aria-label="Beleg ansehen"></div>
 <div id="toast" role="status"></div>
 <div id="print"></div>
 <input type="file" id="filepick" hidden>
@@ -206,7 +219,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
    Methoden. Jeder Datensatz hat id (UUID), createdAt und updatedAt, damit
    sich ein Abgleich zwischen Geräten später sauber bauen lässt.
    ===================================================================== */
-const COLLS = ['settings','konten','kategorien','feste','staende','buchungen','belege','regeln','zaehlungen','log','eingang'];
+const COLLS = ['settings','konten','kategorien','feste','staende','buchungen','belege','regeln','zaehlungen','log','eingang','firmen'];
 
 class LocalAdapter {
   constructor(name){ this.name = name; }
@@ -214,7 +227,7 @@ class LocalAdapter {
     return new Promise((res, rej) => {
       if(!('indexedDB' in window)) return rej(new Error('Dieser Browser hat keinen lokalen Speicher (IndexedDB).'));
       const to = setTimeout(() => rej(new Error('Der lokale Speicher antwortet nicht.')), 5000);
-      let r; try { r = indexedDB.open(this.name, 2); } catch(e){ clearTimeout(to); return rej(e); }
+      let r; try { r = indexedDB.open(this.name, 3); } catch(e){ clearTimeout(to); return rej(e); }
       r.onupgradeneeded = () => { const d = r.result; for(const c of [...COLLS,'files']) if(!d.objectStoreNames.contains(c)) d.createObjectStore(c,{keyPath:'id'}); };
       r.onsuccess = () => { clearTimeout(to); this.db = r.result; res(); };
       r.onerror = () => { clearTimeout(to); rej(r.error || new Error('Speicher nicht verfügbar')); };
@@ -526,12 +539,13 @@ const IC = {
   cam:'<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   up:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   x:'<path d="M6 6l12 12M18 6L6 18"/>',
+  firma:'<path d="M4 21V5l8-2v18M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2M2 21h20"/>',
   flame:'<path d="M12 3c1 4 5 5 5 10a5 5 0 01-10 0c0-3 2-4 2-6 1 1 2 2 2 3 1-2 1-4 1-7z"/>'
 };
 const ic = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
 
 const NAV = [
-  ['uebersicht','Übersicht','home'],['belege','Belege','beleg'],['bank','Bank','bank'],['kasse','Kasse','kasse'],['feste','Feste','fest'],
+  ['uebersicht','Übersicht','home'],['belege','Belege','beleg'],['bank','Bank','bank'],['kasse','Kasse','kasse'],['feste','Feste','fest'],['firmen','Firmen','firma'],
   ['ust','USt','ust'],['berichte','Berichte','bericht'],['pruefung','Prüfung','pruef'],['einstellungen','Einstellungen','set']
 ];
 const VIEWS = {};
@@ -640,10 +654,21 @@ function buchLi(b, extra = ''){
 }
 function sumPill(label, val, cls = ''){ return `<div class="card"><div class="lbl">${label}</div><div class="big ${cls}">${val}</div></div>`; }
 async function thumbHtml(fid, type){ if(/^image\//.test(type)){ const u = await fileUrl(fid); return `<div class="thumb" style="background-image:url('${u}')"></div>`; } return `<div class="thumb">PDF</div>`; }
+/* Miniaturen: Bilder sofort, PDFs erst wenn sichtbar (erste Seite über pdf.js) */
+const thumbIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => { if(e.isIntersecting){ thumbIO.unobserve(e.target); pdfThumb(e.target); } }), { rootMargin:'200px' }) : null;
+async function pdfThumb(el){ const r = await pdfVorschau(el.dataset.thumb, 120); if(r){ el.style.backgroundImage = `url('${r.url}')`; el.firstChild?.remove?.(); } }
 async function fillThumbs(root = document){
-  for(const el of root.querySelectorAll('[data-thumb]')){ const u = await fileUrl(el.dataset.thumb); if(u && /^image/.test(el.dataset.type)) el.style.backgroundImage = `url('${u}')`; }
+  for(const el of root.querySelectorAll('[data-thumb]')){
+    if(/^image/.test(el.dataset.type)){ const u = await fileUrl(el.dataset.thumb); if(u) el.style.backgroundImage = `url('${u}')`; }
+    else if(/pdf/.test(el.dataset.type) && thumbIO && !el._io){ el._io = 1; thumbIO.observe(el); }
+  }
 }
-function thumb(fileRef){ return fileRef ? `<div class="thumb" data-thumb="${fileRef.fileId}" data-type="${esc(fileRef.type)}">${/pdf/.test(fileRef.type) ? 'PDF' : ''}</div>` : `<div class="thumb">–</div>`; }
+/* liste: alle Dateien des Belegs → Antippen öffnet die Vollbild-Ansicht */
+function thumb(fileRef, liste){
+  if(!fileRef) return `<div class="thumb">–</div>`;
+  const tap = liste ? ` tap" data-a="datei" data-id="${fileRef.fileId}" data-liste="${liste.map(d => d.fileId).join(',')}" role="button" tabindex="0" aria-label="Beleg ansehen: ${esc(fileRef.name || '')}` : '';
+  return `<div class="thumb${tap}" data-thumb="${fileRef.fileId}" data-type="${esc(fileRef.type)}">${/pdf/.test(fileRef.type) ? '<span>PDF</span>' : ''}</div>`;
+}
 
 function download(blob, name){
   const u = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click();
@@ -749,16 +774,16 @@ function belegFormRender(){
   return { title: F.mode === 'neu' ? (F.zahlweg === 'kasse' ? (F.richtung === 'E' ? 'Kasseneinnahme' : 'Kassenausgabe') : 'Neuer Beleg') : 'Beleg',
   body: `<div class="stack">
     <div class="card"><div class="row jb wrap"><h3>Beleg-Datei</h3><div class="row"><button class="btn sm" data-a="bfAdd" data-k="cam">${ic('cam',18)} Foto</button><button class="btn sm" data-a="bfAdd" data-k="file">${ic('up',18)} PDF / Datei</button></div></div>
-      ${F.files.length ? `<div class="row wrap" style="margin-top:10px">${F.files.map((x,i) => `<div class="row" style="background:var(--bg);border-radius:10px;padding:6px 8px">${thumb(x)}<div class="small" style="max-width:160px;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}<br><span class="mut">${Math.round(x.size/1024)} KB</span></div><button class="btn sm ghost" data-a="bfDel" data-i="${i}" aria-label="Datei entfernen">${ic('x',16)}</button></div>`).join('')}</div>` : `<p class="small mut" style="margin:8px 0 0">${F.zahlweg === 'kasse' ? 'Ohne Datei wird ein Eigenbeleg angelegt.' : 'Foto mit der Kamera oder PDF aus „Dateien“. Mehrere Seiten möglich.'}</p>`}
+      ${F.files.length ? `<div class="row wrap" style="margin-top:10px">${F.files.map((x,i) => `<div class="row" style="background:var(--bg);border-radius:10px;padding:6px 8px">${thumb(x, F.files)}<div class="small" style="max-width:160px;overflow:hidden;text-overflow:ellipsis">${esc(x.name)}<br><span class="mut">${Math.round(x.size/1024)} KB</span></div><button class="btn sm ghost" data-a="bfDel" data-i="${i}" aria-label="Datei entfernen">${ic('x',16)}</button></div>`).join('')}</div>` : `<p class="small mut" style="margin:8px 0 0">${F.zahlweg === 'kasse' ? 'Ohne Datei wird ein Eigenbeleg angelegt.' : 'Foto mit der Kamera oder PDF aus „Dateien“. Mehrere Seiten möglich.'}</p>`}
       ${kiStatusHtml()}
     </div>
     <div class="card"><div class="fields">
       <label class="field"><span>Datum</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label>
       <label class="field"><span>Betrag brutto (€)</span><input inputmode="decimal" data-f="betrag" data-live="pos" value="${esc(F.betrag)}" placeholder="0,00"></label>
-      <label class="field"><span>Lieferant / Zahler</span><input data-f="partner" value="${esc(F.partner)}"></label>
+      <label class="field"><span>Lieferant / Zahler</span><input data-f="partner" list="firmenliste" data-live="firmahinweis" value="${esc(F.partner)}"><datalist id="firmenliste">${nameSort(D.firmen).map(f => `<option value="${esc(f.name)}">`).join('')}</datalist></label>
       <label class="field"><span>Buchungstext</span><input data-f="text" value="${esc(F.text)}"></label>
     </div>
-    ${F.zahlweg !== 'ziel' ? `<div class="seg" style="margin-top:12px"><button class="${F.richtung==='A'?'on':''}" data-a="bfSet" data-k="richtung" data-v="A">Ausgabe</button><button class="${F.richtung==='E'?'on':''}" data-a="bfSet" data-k="richtung" data-v="E">Einnahme</button></div>` : ''}</div>
+    ${F.zahlweg !== 'ziel' ? `<div class="seg" style="margin-top:12px"><button class="${F.richtung==='A'?'on':''}" data-a="bfSet" data-k="richtung" data-v="A">Ausgabe</button><button class="${F.richtung==='E'?'on':''}" data-a="bfSet" data-k="richtung" data-v="E">Einnahme</button></div>` : ''}<div id="firmahinweis">${firmaFormHinweis()}</div></div>
     <div class="card"><h3 style="margin-bottom:8px">Bereich</h3>
       <div class="seg">${BEREICHE.map(B => `<button class="${F.bereich===B.id?'on':''}" data-a="bfSet" data-k="bereich" data-v="${B.id}">${B.kurz}</button>`).join('')}</div>
       <div class="fields" style="margin-top:12px">
@@ -789,6 +814,8 @@ function vorschlaegeImForm(){
   if(F.zahlweg === 'ziel' && F.zielId && !L.some(x => x.b.id === F.zielId)) return '';
   return L.length ? vorschlagHtml(L, F.zahlweg === 'ziel' ? F.zielId : null) : (parseNum(F.betrag) > 0 ? '<p class="xs mut" style="margin:0">Kein Bank- oder Kassenumsatz ohne Beleg mit genau diesem Betrag gefunden.</p>' : '');
 }
+function firmaFormHinweis(){ if(F.ki) return firmaKiHinweis({ ...F.ki, richtung:F.richtung }, F.partner); const f = firmaZuName(F.partner); return f ? `<p class="xs mut" style="margin:8px 0 0">Gehört zur Firma <b>${esc(f.name)}</b>.</p>` : ''; }
+LIVE.firmahinweis = () => { const el = document.getElementById('firmahinweis'); if(el) el.innerHTML = firmaFormHinweis(); };
 LIVE.pos = () => {
   const betrag = parseNum(F.betrag);
   const v = document.getElementById('vorschlaege'); if(v && F.zahlweg !== 'ziel') v.innerHTML = vorschlaegeImForm();
@@ -825,8 +852,9 @@ A.bfSave = async () => {
   const wgb = F.bereich === 'wgb' && !(byId('kategorien', F.kategorie)?.ohneUst);
   let steuer = [];
   if(wgb){ steuer = F.pos.map(p => ({ satz:+p.satz, brutto: r2(parseNum(p.brutto)) })).filter(p => p.brutto > 0); if(Math.abs(r2(steuer.reduce((a,p) => a + p.brutto, 0)) - betrag) > 0.009) return alert('Die Steuerpositionen ergeben nicht den Belegbetrag.'); }
-  const beleg = await save('belege', { nr: await nextBelegNr(F.datum), datum:F.datum, partner:F.partner.trim(), betrag, richtung:F.richtung, text:F.text.trim(), dateien:F.files, eigenbeleg: !F.files.length, kiGelesen: !!F.ki }, F.ki ? 'Beleg erfasst (KI)' : 'Beleg erfasst');
-  const klass = b => { b.bereich = F.bereich || null; b.kategorie = F.kategorie || null; b.festId = F.festId || null; b.steuer = steuer; b.belegIds = [...(b.belegIds||[]), beleg.id]; return b; };
+  const firma = F.ki ? await firmaAusKi({ ...F.ki, richtung:F.richtung }, F.partner) : firmaZuName(F.partner);
+  const beleg = await save('belege', { nr: await nextBelegNr(F.datum), datum:F.datum, partner:F.partner.trim(), betrag, richtung:F.richtung, text:F.text.trim(), dateien:F.files, eigenbeleg: !F.files.length, kiGelesen: !!F.ki, ...(firma ? { firmaId:firma.id } : {}) }, F.ki ? 'Beleg erfasst (KI)' : 'Beleg erfasst');
+  const klass = b => { b.bereich = F.bereich || null; b.kategorie = F.kategorie || null; b.festId = F.festId || null; b.steuer = steuer; b.belegIds = [...(b.belegIds||[]), beleg.id]; if(firma && !b.firmaId && !firmaZuName(b.partner || F.partner)) b.firmaId = firma.id; return b; };
   if(F.zahlweg === 'kasse'){
     await save('buchungen', klass({ konto:F.kasse, datum:F.datum, betrag: F.richtung === 'E' ? betrag : -betrag, richtung:F.richtung, partner:F.partner.trim(), text:F.text.trim() || (F.richtung === 'E' ? 'Einnahme' : 'Ausgabe'), quelle:'kasse', festgeschrieben:true }), 'Kassenbuchung angelegt');
   } else if(F.zahlweg === 'bank' || F.zahlweg === 'ziel'){
@@ -857,7 +885,7 @@ function buchungRender(){
   return { title: 'Umsatz' + (b.unr ? ' ' + esc(b.unr) : ''), body: `<div class="stack">
     <div class="card"><div class="row jb wrap"><div><div class="lbl">${esc(k?.name)} · ${dDE(b.datum)} · ${b.quelle === 'csv' ? 'aus CSV-Import' : b.quelle === 'stand' ? 'Festkasse' : 'manuell'}</div><h2>${esc(b.partner || '(ohne Name)')}</h2><div class="small mut">${esc(b.text || '')}</div></div><div class="big ${b.betrag>=0?'pos':''}">${sgn(b.betrag)} €</div></div>
     ${b.storniertDurch ? '<div class="note warn" style="margin-top:10px">Dieser Umsatz wurde storniert.</div>' : ''}${b.stornoVon ? '<div class="note warn" style="margin-top:10px">Stornobuchung zu einem früheren Umsatz.</div>' : ''}
-    ${b.festgeschrieben ? '<p class="xs mut" style="margin:8px 0 0">Datum und Betrag sind festgeschrieben. Korrektur nur per Storno.</p>' : ''}</div>
+    ${b.festgeschrieben ? '<p class="xs mut" style="margin:8px 0 0">Datum und Betrag sind festgeschrieben. Korrektur nur per Storno.</p>' : ''}${firmaZeile(b, 'buchungen')}</div>
     ${gesperrt ? '' : `<div class="card"><h3 style="margin-bottom:8px">Bereich</h3>
       <div class="seg">${BEREICHE.map(B => `<button class="${F.bereich===B.id?'on':''}" data-a="bzSet" data-k="bereich" data-v="${B.id}">${B.kurz}</button>`).join('')}</div>
       <div class="fields" style="margin-top:12px"><label class="field"><span>Kategorie</span><select data-a="bzKat">${katOptions(F.bereich || null, F.kategorie)}</select></label>
@@ -867,7 +895,7 @@ function buchungRender(){
       <div class="stack" style="margin-top:10px">${F.pos.map((p,i) => `<div class="pos-row"><select data-a="bfSatz" data-i="${i}">${SAETZE.map(s => opt(s, s + ' %', p.satz)).join('')}</select><span class="small mut">${F.pos.length===1 ? 'ganzer Betrag' : 'Anteil brutto'}</span><input inputmode="decimal" data-f="pos.${i}.brutto" data-live="pos" value="${esc(p.brutto)}" ${F.pos.length===1?'readonly':''}>${F.pos.length>1 ? `<button class="btn sm ghost" data-a="bfPosDel" data-i="${i}" aria-label="Zeile löschen">${ic('x',16)}</button>` : '<span></span>'}</div>`).join('')}</div>
       <div id="possum" class="small" style="margin-top:8px">${posSumHtml(ps, betrag, passt)}</div></div>` : ''}`}
     <div class="card"><div class="row jb wrap"><h3>Belege</h3>${gesperrt ? '' : `<button class="btn sm pri" data-a="bzBelegNeu">${ic('cam',18)} Beleg erfassen</button>`}</div>
-      ${belege.length ? `<div class="list" style="margin-top:8px;border:1px solid var(--line)">${belege.map(x => `<div class="li" data-a="beleg" data-id="${x.id}">${thumb(x.dateien?.[0])}<div class="main"><div class="t1">${esc(x.nr)} · ${esc(x.partner || x.text || 'Beleg')}</div><div class="t2">${dDE(x.datum)} · ${eur(x.betrag)}${x.eigenbeleg ? ' · Eigenbeleg' : ''}</div></div>${gesperrt ? '' : `<button class="btn sm" data-a="bzLoesen" data-bid="${x.id}">Lösen</button>`}</div>`).join('')}</div>` : '<p class="small mut">Noch kein Beleg zugeordnet.</p>'}
+      ${belege.length ? `<div class="list" style="margin-top:8px;border:1px solid var(--line)">${belege.map(x => `<div class="li" data-a="beleg" data-id="${x.id}">${thumb(x.dateien?.[0], x.dateien)}<div class="main"><div class="t1">${esc(x.nr)} · ${esc(x.partner || x.text || 'Beleg')}</div><div class="t2">${dDE(x.datum)} · ${eur(x.betrag)}${x.eigenbeleg ? ' · Eigenbeleg' : ''}</div></div>${gesperrt ? '' : `<button class="btn sm" data-a="bzLoesen" data-bid="${x.id}">Lösen</button>`}</div>`).join('')}</div>` : '<p class="small mut">Noch kein Beleg zugeordnet.</p>'}
       ${!gesperrt && freie.length ? `<label class="field" style="margin-top:10px"><span>Vorhandenen Beleg zuordnen</span><select data-a="bzVerkn"><option value="">– Beleg wählen –</option>${freie.slice(0,40).map(x => opt(x.id, x.nr + ' · ' + dKurz(x.datum) + ' · ' + (x.partner || x.text || '') + ' · ' + fmt(x.betrag) + ' €')).join('')}</select></label>` : ''}
       ${gesperrt ? '' : `<label class="row small" style="margin-top:12px;color:var(--ink)"><input type="checkbox" data-f="keinBeleg" ${F.keinBeleg?'checked':''}> Kein Beleg nötig (z. B. Mitgliedsbeitrag, Bankgebühr, Geldtransit)</label>
       <label class="field" style="margin-top:8px"><span>Notiz</span><input data-f="notiz" value="${esc(F.notiz)}"></label>`}
@@ -916,12 +944,12 @@ function belegRender(){
   const x = byId('belege', F.id); const f = x.dateien?.[F.idx];
   const buch = D.buchungen.filter(b => b.belegIds?.includes(x.id));
   return { title: 'Beleg ' + esc(x.nr), wide: true, body: `<div class="g2" style="align-items:start">
-    <div><div class="viewer" id="viewer">${f ? '<span class="mut">Lädt …</span>' : `<div class="empty">${x.eigenbeleg ? 'Eigenbeleg ohne Datei' : 'Keine Datei'}</div>`}</div>
+    <div><div class="viewer${f ? ' tap' : ''}" id="viewer" ${f ? `data-a="datei" data-id="${f.fileId}" data-liste="${x.dateien.map(d => d.fileId).join(',')}" role="button" tabindex="0" aria-label="Beleg im Vollbild ansehen"` : ''}>${f ? '<span class="mut">Lädt …</span>' : `<div class="empty">${x.eigenbeleg ? 'Eigenbeleg ohne Datei' : 'Keine Datei'}</div>`}</div>
       ${x.dateien?.length > 1 ? `<div class="row" style="justify-content:center;margin-top:8px">${x.dateien.map((d,i) => `<button class="chip ${i===F.idx?'on':''}" data-a="blIdx" data-i="${i}">Seite ${i+1}</button>`).join('')}</div>` : ''}
-      <div class="row" style="margin-top:8px"><button class="btn sm" data-a="blAdd">${ic('up',18)} Seite / Datei hinzufügen</button>${f ? `<a class="btn sm" id="blOpen" href="#" target="_blank" rel="noopener">Datei öffnen</a>` : ''}</div></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-a="blAdd">${ic('up',18)} Seite / Datei hinzufügen</button>${f ? `<button class="btn sm pri" data-a="datei" data-id="${f.fileId}" data-liste="${x.dateien.map(d => d.fileId).join(',')}">Beleg ansehen</button>` : ''}</div></div>
     <div class="stack">
       ${F.edit ? `<div class="card"><div class="fields"><label class="field"><span>Datum</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label><label class="field"><span>Betrag</span><input inputmode="decimal" data-f="betrag" value="${esc(F.betrag)}"></label><label class="field"><span>Lieferant / Zahler</span><input data-f="partner" value="${esc(F.partner)}"></label><label class="field"><span>Text</span><input data-f="text" value="${esc(F.text)}"></label></div><div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn" data-a="blEdit">Abbrechen</button><button class="btn pri" data-a="blSave">Übernehmen</button></div></div>`
-      : `<div class="card"><div class="lbl">Beleg-Nr. ${esc(x.nr)} · erfasst ${new Date(x.createdAt).toLocaleDateString('de-DE')}</div><h2>${esc(x.partner || '(ohne Name)')}</h2><div class="big">${eur(x.betrag)}</div><div class="small mut">${dDE(x.datum)} · ${x.richtung === 'E' ? 'Einnahme' : 'Ausgabe'}${x.text ? ' · ' + esc(x.text) : ''}</div><button class="btn sm" style="margin-top:10px" data-a="blEdit">Angaben korrigieren</button></div>`}
+      : `<div class="card"><div class="lbl">Beleg-Nr. ${esc(x.nr)} · erfasst ${new Date(x.createdAt).toLocaleDateString('de-DE')}</div><h2>${esc(x.partner || '(ohne Name)')}</h2><div class="big">${eur(x.betrag)}</div><div class="small mut">${dDE(x.datum)} · ${x.richtung === 'E' ? 'Einnahme' : 'Ausgabe'}${x.text ? ' · ' + esc(x.text) : ''}</div><button class="btn sm" style="margin-top:10px" data-a="blEdit">Angaben korrigieren</button>${firmaZeile(x, 'belege')}</div>`}
       <div class="card"><h3>Zugeordnete Umsätze</h3>${buch.length ? `<div class="list" style="margin-top:8px;border:1px solid var(--line)">${buch.map(b => buchLi(b)).join('')}</div>` : `<p class="small mut">Noch keinem Umsatz zugeordnet.</p>${bankKandidatenFor(x).length ? `<label class="field"><span>Bankumsatz zuordnen</span><select data-a="blZu"><option value="">– Umsatz wählen –</option>${bankKandidatenFor(x).slice(0,30).map(b => opt(b.id, dKurz(b.datum) + ' · ' + (b.partner || b.text || '') + ' · ' + sgn(b.betrag) + ' €')).join('')}</select></label>` : ''}${!buch.length ? `<button class="btn sm warn" style="margin-top:10px" data-a="blDel">Beleg löschen</button>` : ''}`}</div>
     </div></div>`, foot: `<button class="btn" data-a="closeModal">Schließen</button>` };
 }
@@ -933,8 +961,9 @@ function bankKandidatenFor(x){
 async function belegViewerFill(){
   const x = byId('belege', F.id); const f = x?.dateien?.[F.idx]; const v = document.getElementById('viewer'); if(!f || !v) return;
   const u = await fileUrl(f.fileId); if(!u){ v.innerHTML = '<div class="empty">Datei fehlt</div>'; return; }
-  v.innerHTML = /^image\//.test(f.type) ? `<img src="${u}" alt="Beleg ${esc(x.nr)}">` : `<iframe src="${u}" title="Beleg ${esc(x.nr)}"></iframe>`;
-  const o = document.getElementById('blOpen'); if(o) o.href = u;
+  if(/^image\//.test(f.type)){ v.innerHTML = `<img src="${u}" alt="Beleg ${esc(x.nr)}">`; return; }
+  const r = await pdfVorschau(f.fileId, 900); const v2 = document.getElementById('viewer'); if(!v2) return;
+  v2.innerHTML = r ? `<img class="pv" src="${r.url}" alt="Beleg ${esc(x.nr)}, Seite 1">${r.seiten > 1 ? `<span class="tag t-gray" style="position:absolute;right:10px;bottom:10px">${r.seiten} Seiten – antippen für alle</span>` : ''}` : `<iframe src="${u}" title="Beleg ${esc(x.nr)}"></iframe>`;
 }
 A.blIdx = el => { F.idx = +el.dataset.i; drawModal(); };
 A.blEdit = () => { F.edit = !F.edit; drawModal(); };
@@ -957,7 +986,7 @@ VIEWS.belege = () => {
     if(q) list = list.filter(x => [x.nr, x.partner, x.text, fmt(x.betrag)].join(' ').toLowerCase().includes(q));
     list.sort((a,b) => (b.datum + b.nr).localeCompare(a.datum + a.nr));
     body = list.length ? `<div class="list">${list.map(x => { const bs = D.buchungen.filter(b => b.belegIds?.includes(x.id)); const ber = bs[0] && bereichOf(bs[0]);
-      return `<div class="li" data-a="beleg" data-id="${x.id}">${thumb(x.dateien?.[0])}<div class="main"><div class="t1">${esc(x.partner || x.text || 'Beleg')}</div><div class="t2">${esc(x.nr)} · ${dDE(x.datum)}${x.text && x.partner ? ' · ' + esc(x.text) : ''}</div><div class="t3">${ber ? berTag(ber) : ''}${bs.length ? `<span class="tag t-ok">${esc(kontoName(bs[0].konto))} ✓</span>` : '<span class="tag t-warn">nicht zugeordnet</span>'}${x.eigenbeleg ? '<span class="tag t-gray">Eigenbeleg</span>' : ''}</div></div><div class="amt">${eur(x.betrag)}</div></div>`; }).join('')}</div>` : `<div class="card empty">Keine Belege gefunden.</div>`;
+      return `<div class="li" data-a="beleg" data-id="${x.id}">${thumb(x.dateien?.[0], x.dateien)}<div class="main"><div class="t1">${esc(x.partner || x.text || 'Beleg')}</div><div class="t2">${esc(x.nr)} · ${dDE(x.datum)}${x.text && x.partner ? ' · ' + esc(x.text) : ''}</div><div class="t3">${ber ? berTag(ber) : ''}${bs.length ? `<span class="tag t-ok">${esc(kontoName(bs[0].konto))} ✓</span>` : '<span class="tag t-warn">nicht zugeordnet</span>'}${x.eigenbeleg ? '<span class="tag t-gray">Eigenbeleg</span>' : ''}</div></div><div class="amt">${eur(x.betrag)}</div></div>`; }).join('')}</div>` : `<div class="card empty">Keine Belege gefunden.</div>`;
   } else {
     let list = yearBuchungen(y);
     if(S.archivBereich) list = list.filter(b => (bereichOf(b) || '') === S.archivBereich);
@@ -1593,7 +1622,7 @@ VIEWS.pruefung = () => {
     <div class="chips"><button class="chip ${!S.pruef.richtung?'on':''}" data-a="pfSet" data-k="richtung" data-v="">Einnahmen + Ausgaben</button><button class="chip ${S.pruef.richtung==='E'?'on':''}" data-a="pfSet" data-k="richtung" data-v="E">Nur Einnahmen</button><button class="chip ${S.pruef.richtung==='A'?'on':''}" data-a="pfSet" data-k="richtung" data-v="A">Nur Ausgaben</button>
       <span style="width:12px"></span><button class="chip ${!S.pruef.status?'on':''}" data-a="pfSet" data-k="status" data-v="">Alle</button><button class="chip ${S.pruef.status==='offen'?'on':''}" data-a="pfSet" data-k="status" data-v="offen">Ungeprüft</button><button class="chip ${S.pruef.status==='rueckfrage'?'on':''}" data-a="pfSet" data-k="status" data-v="rueckfrage">Rückfragen</button><button class="chip ${S.pruef.status==='ok'?'on':''}" data-a="pfSet" data-k="status" data-v="ok">Geprüft</button></div>
     <div class="g3">${sumPill('Einnahmen (Auswahl)', eur(ein), 'pos')}${sumPill('Ausgaben (Auswahl)', eur(aus))}${sumPill('Umsätze', list.length)}</div>
-    ${list.length ? `<div class="list">${list.map((b,i) => { const x = byId('belege', b.belegIds?.[0]); return `<div class="li" data-a="pruefAt" data-i="${i}">${thumb(x?.dateien?.[0])}<div class="main"><div class="t1">${esc(b.unr ? b.unr + ' · ' : '')}${esc(b.partner || b.text || '')}</div><div class="t2">${dDE(b.datum)} · ${esc(kontoName(b.konto))}${b.pruefung?.notiz ? ' · ' + esc(b.pruefung.notiz) : ''}</div><div class="t3">${berTag(bereichOf(b))}${st(b)}</div></div><div class="amt ${b.betrag>=0?'pos':''}">${sgn(b.betrag)} €</div></div>`; }).join('')}</div>` : '<div class="card empty">Keine Umsätze für diese Auswahl.</div>'}
+    ${list.length ? `<div class="list">${list.map((b,i) => { const x = byId('belege', b.belegIds?.[0]); return `<div class="li" data-a="pruefAt" data-i="${i}">${thumb(x?.dateien?.[0], x?.dateien)}<div class="main"><div class="t1">${esc(b.unr ? b.unr + ' · ' : '')}${esc(b.partner || b.text || '')}</div><div class="t2">${dDE(b.datum)} · ${esc(kontoName(b.konto))}${b.pruefung?.notiz ? ' · ' + esc(b.pruefung.notiz) : ''}</div><div class="t3">${berTag(bereichOf(b))}${st(b)}</div></div><div class="amt ${b.betrag>=0?'pos':''}">${sgn(b.betrag)} €</div></div>`; }).join('')}</div>` : '<div class="card empty">Keine Umsätze für diese Auswahl.</div>'}
     <p class="xs mut">„Prüfen“ startet bei der ersten ungeprüften Buchung der Auswahl und geht alle nacheinander durch. Tastatur: ← zurück, → bzw. Enter = geprüft & weiter.</p></div>`;
 };
 VIEWS.pruefung.after = () => { if(S.pruefStep == null) fillThumbs(); else pruefStepFill(); };
@@ -1610,7 +1639,7 @@ function pruefStepView(){
   const done = L.filter(x => x.pruefung?.status).length;
   return `<div class="card" style="background:var(--ink);color:#fff;padding:12px 16px"><div class="row jb"><button class="btn sm" data-a="pruefExit">‹ Liste</button><h2>Umsatz ${S.pruefStep + 1} von ${L.length}</h2><span class="small">${done} geprüft</span></div><div class="bar" style="background:#3A4048;margin-top:10px"><i style="width:${Math.round(done / L.length * 100)}%;background:#3FB59F"></i></div></div>
   <div class="g2" style="margin-top:12px;align-items:start">
-    <div><div class="viewer" id="pviewer">${cur?.f ? '<span class="mut">Lädt …</span>' : `<div class="empty">${cur ? (cur.x.zaehlprotokoll ? 'Zählprotokoll (Eigenbeleg):<br>Wechselgeld ' + eur(cur.x.zaehlprotokoll.anfang) + ' · gezählt ' + eur(cur.x.zaehlprotokoll.ende) : 'Eigenbeleg ohne Datei') : (b.keinBeleg ? 'Kein Beleg nötig (' + esc(katOf(b)?.name || 'markiert') + ')' : '<b style="color:var(--red)">Kein Beleg vorhanden</b>')}</div>`}</div>
+    <div><div class="viewer${cur?.f ? ' tap' : ''}" id="pviewer" ${cur?.f ? `data-a="datei" data-id="${cur.f.fileId}" data-liste="${files.filter(z => z.f).map(z => z.f.fileId).join(',')}" role="button" tabindex="0" aria-label="Beleg im Vollbild ansehen"` : ''}>${cur?.f ? '<span class="mut">Lädt …</span>' : `<div class="empty">${cur ? (cur.x.zaehlprotokoll ? 'Zählprotokoll (Eigenbeleg):<br>Wechselgeld ' + eur(cur.x.zaehlprotokoll.anfang) + ' · gezählt ' + eur(cur.x.zaehlprotokoll.ende) : 'Eigenbeleg ohne Datei') : (b.keinBeleg ? 'Kein Beleg nötig (' + esc(katOf(b)?.name || 'markiert') + ')' : '<b style="color:var(--red)">Kein Beleg vorhanden</b>')}</div>`}</div>
       ${files.length > 1 ? `<div class="row" style="justify-content:center;margin-top:8px">${files.map((_,i) => `<button class="chip ${i===S.pruefDatei?'on':''}" data-a="pfDatei" data-i="${i}">${i+1}</button>`).join('')}</div>` : ''}</div>
     <div class="stack"><div class="card"><div class="row jb"><div><div class="lbl">${esc(b.unr || 'noch ohne Umsatznummer')} · ${esc(kontoName(b.konto))}</div><h2>${esc(b.partner || b.text || '')}</h2></div><div class="big ${b.betrag>=0?'pos':''}">${sgn(b.betrag)} €</div></div>
       <div class="g2 small" style="margin-top:10px"><div><div class="lbl">Datum</div><b>${dDE(b.datum)}</b></div><div><div class="lbl">Bereich</div>${berTag(bereichOf(b))}</div>
@@ -1626,7 +1655,10 @@ async function pruefStepFill(){
   const L = pruefListe(), b = L[S.pruefStep]; if(!b) return;
   const files = (b.belegIds || []).flatMap(id => { const x = byId('belege', id); return x ? (x.dateien?.length ? x.dateien.map(f => ({ x, f })) : [{ x, f:null }]) : []; });
   const cur = files[S.pruefDatei], v = document.getElementById('pviewer'); if(!cur?.f || !v) return;
-  const u = await fileUrl(cur.f.fileId); v.innerHTML = u ? (/^image\//.test(cur.f.type) ? `<img src="${u}" alt="Beleg">` : `<iframe src="${u}" title="Beleg"></iframe>`) : '<div class="empty">Datei fehlt</div>';
+  const u = await fileUrl(cur.f.fileId); if(!u){ v.innerHTML = '<div class="empty">Datei fehlt</div>'; return; }
+  if(/^image\//.test(cur.f.type)){ v.innerHTML = `<img src="${u}" alt="Beleg">`; return; }
+  const r = await pdfVorschau(cur.f.fileId, 900), v2 = document.getElementById('pviewer'); if(!v2) return;
+  v2.innerHTML = r ? `<img class="pv" src="${r.url}" alt="Beleg, Seite 1">${r.seiten > 1 ? `<span class="tag t-gray" style="position:absolute;right:10px;bottom:10px">${r.seiten} Seiten – antippen für alle</span>` : ''}` : `<iframe src="${u}" title="Beleg"></iframe>`;
 }
 A.pfDatei = el => { S.pruefDatei = +el.dataset.i; rerender(); };
 A.pfPrev = () => { S.pruefStep = Math.max(0, S.pruefStep - 1); S.pruefDatei = 0; rerender(); };
@@ -1705,6 +1737,7 @@ const BELEG_SCHEMA = oS({
   partner:tS, datum:tS, nummer:tS, beschreibung:tS, brutto:tN,
   positionen:{ type:'array', items: oS({ satz:tN, brutto:tN }) },
   bereich:{ type:'string', enum:['ideell','vv','zb','wgb','neutral',''] }, kategorie_id:tS, fest_id:tS,
+  firma: oS({ strasse:tS, plz:tS, ort:tS, telefon:tS, email:tS, website:tS, iban:tS, steuernr:tS }),
   unsicher:{ type:'array', items:tS }, hinweis:tS
 });
 async function kiBeleg(dateien){
@@ -1723,6 +1756,7 @@ Regeln:
 - bereich: ideell (Vereinsarbeit, Feuerwehrhaus, Jugend, Versicherung, Verwaltung, interne Feste), vv (Zinsen, Vermietung), zb (Zweckbetrieb), wgb (Einkauf oder Verkauf für öffentliche Feste mit Bewirtung), neutral (Geldwechsel, Umbuchung), sonst "".
 - kategorie_id: passende id aus dieser Liste (muss zum Bereich passen), sonst "": ${JSON.stringify(kats)}
 - fest_id: id aus dieser Liste, wenn der Beleg erkennbar zu einem Fest gehört (Kürzel, Einkauf für die Bewirtung kurz vor dem Fest, Zählprotokoll des Fests), sonst "": ${JSON.stringify(feste)}
+- firma: nur bei Ausgaben die Kontaktdaten des Ausstellers, wie sie auf dem Beleg stehen (Straße mit Hausnummer, PLZ, Ort, Telefon, E-Mail, Website, IBAN des Ausstellers, Steuernummer oder USt-ID). Niemals Daten des Vereins oder seiner Mitglieder. Bei Einnahmen alles "".
 - Was nicht auf dem Beleg steht: "" bzw. 0. Nichts raten. Schlecht lesbare oder unklare Felder in "unsicher" nennen (Feldnamen wie oben) und in "hinweis" kurz auf Deutsch erklären, sonst "".` });
   return kiPruefen(await kiCall(inhalt, BELEG_SCHEMA));
 }
@@ -1737,6 +1771,8 @@ function kiPruefen(k){
   const f = byId('feste', k.fest_id); x.festId = f ? f.id : '';
   x.bereich = f ? festBereich(f) : (BER[k.bereich] ? k.bereich : '');
   const kat = byId('kategorien', k.kategorie_id); x.kategorie = kat && kat.bereich === x.bereich ? kat.id : '';
+  const fi = k.firma || {}; x.firma = {}; for(const key of ['strasse','plz','ort','telefon','email','website','iban','steuernr']){ const v = String(fi[key] || '').trim(); if(v) x.firma[key] = key === 'iban' ? normIban(v) : v; }
+  if(x.richtung !== 'A') x.firma = {};
   x.unsicher = Array.isArray(k.unsicher) ? k.unsicher : []; x.hinweis = k.hinweis || '';
   return x;
 }
@@ -1841,7 +1877,7 @@ function eingangKarte(){
   return `<div class="card" style="margin-bottom:14px;border:2px solid var(--amberln)"><div class="row jb wrap"><h2>Eingang · ${D.eingang.length} ${D.eingang.length === 1 ? 'Beleg' : 'Belege'}</h2>
     ${zuordenbar.length > 1 ? `<button class="btn ok" data-a="eingangAlle">Alle ${zuordenbar.length} passenden zuordnen</button>` : ''}</div>
     <div class="list" style="margin-top:10px;border:1px solid var(--line)">${D.eingang.map(e => { const v = eingangVorschlag(e), k = e.ki;
-      return `<div class="li" style="cursor:default">${thumb(e.dateien[0])}<div class="main" data-a="eingangPruefen" data-id="${e.id}" style="cursor:pointer">
+      return `<div class="li" style="cursor:default">${thumb(e.dateien[0], e.dateien)}<div class="main" data-a="eingangPruefen" data-id="${e.id}" style="cursor:pointer">
         <div class="t1">${esc(k?.partner || e.dateien[0]?.name || 'Beleg')}</div><div class="t2">${k ? (k.datum ? dDE(k.datum) + ' · ' : '') + esc(k.beschreibung || '') : esc(e.fehler || '')}</div>
         <div class="t3"><span class="tag ${ESTAT[e.status][1]}">${ESTAT[e.status][0]}</span>${v ? `<span class="tag t-ok">passt zu ${dKurz(v.datum)} ${esc(kontoName(v.konto))}: ${esc(v.partner || v.text || '')}</span>` : (k ? '<span class="tag t-warn">kein eindeutiger Umsatz</span>' : '')}</div></div>
         ${k ? `<div class="amt">${k.richtung === 'E' ? '+' : '−'}${fmt(k.brutto)} €</div>` : ''}
@@ -1850,8 +1886,9 @@ function eingangKarte(){
 }
 async function eingangUebernehmen(e, b){
   const k = e.ki;
-  const beleg = await save('belege', { nr: await nextBelegNr(k.datum || b.datum), datum: k.datum || b.datum, partner: k.partner || b.partner || '', betrag: k.brutto, richtung: k.richtung, text: k.beschreibung || '', dateien: e.dateien, eigenbeleg:false, kiGelesen:true }, 'Beleg erfasst (KI)');
-  b.belegIds = [...(b.belegIds || []), beleg.id];
+  const partner = k.partner || b.partner || '', firma = await firmaAusKi(k, partner);
+  const beleg = await save('belege', { nr: await nextBelegNr(k.datum || b.datum), datum: k.datum || b.datum, partner, betrag: k.brutto, richtung: k.richtung, text: k.beschreibung || '', dateien: e.dateien, eigenbeleg:false, kiGelesen:true, ...(firma ? { firmaId:firma.id } : {}) }, 'Beleg erfasst (KI)');
+  b.belegIds = [...(b.belegIds || []), beleg.id]; if(firma && !b.firmaId && !firmaZuName(b.partner)) b.firmaId = firma.id;
   if(!bereichOf(b) && k.bereich){ b.bereich = k.bereich; b.kategorie = k.kategorie || null; b.festId = k.festId || null; b.autoLern = true; }
   if(steuerPflichtig(b) && !(b.steuer?.length) && k.pos.length && Math.abs(k.pos.reduce((a, p) => a + p.brutto, 0) - Math.abs(b.betrag)) < 0.01) b.steuer = k.pos;
   await save('buchungen', b, 'Beleg ' + beleg.nr + ' zugeordnet (Vorschlag)');
@@ -1889,6 +1926,226 @@ A.kiSpeichern = async el => {
   catch(e){ setKiKey(alt); el.disabled = false; alert(e.message); }
 };
 A.kiWeg = () => { setKiKey(''); toast('Schlüssel entfernt'); rerender(); };
+
+/* =====================================================================
+   Firmen – wie in der App „Sanierungskosten“: Kontaktdaten und alle
+   Rechnungen und Zahlungen je Firma. Zuordnung über firmaId oder den Namen
+   (auch andere Schreibweisen, z. B. wie auf dem Kontoauszug).
+   ===================================================================== */
+const FIRMA_FELDER = [['name','Firmenname'],['gewerk','Was liefert / macht sie?',{ ph:'z. B. Getränke, Elektriker, Versicherung' }],['ansprech','Ansprechpartner'],['telefon','Telefon',{ type:'tel' }],['email','E-Mail',{ type:'email' }],['website','Website'],['strasse','Straße'],['plz','PLZ'],['ort','Ort'],['iban','IBAN'],['steuernr','Steuernr. / USt-ID'],['kundennr','Unsere Kundennummer'],['namen','Andere Schreibweisen',{ ph:'z. B. wie auf dem Kontoauszug, mit Komma getrennt' }],['notiz','Notiz',{ area:1 }]];
+const normIban = s => String(s || '').replace(/\s+/g, '').toUpperCase();
+const ibanSchoen = s => normIban(s).replace(/(.{4})/g, '$1 ').trim();
+const nameSort = L => [...L].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de'));
+function firmaNamen(f){ return [f.name, ...String(f.namen || '').split(/[,;\n]/)].map(s => s.trim()).filter(Boolean); }
+function firmaZuName(name){ return name ? D.firmen.find(f => firmaNamen(f).some(n => nameGleich(n, name))) || null : null; }
+/* Firma eines Belegs oder Umsatzes */
+function firmaVon(o){
+  if(!o) return null;
+  if(o.firmaId){ const f = byId('firmen', o.firmaId); if(f) return f; }
+  const f = firmaZuName(o.partner); if(f) return f;
+  /* Umsatz ohne passenden Namen: über den zugeordneten Beleg */
+  for(const id of o.belegIds || []){ const x = byId('belege', id); const g = x && (byId('firmen', x.firmaId) || firmaZuName(x.partner)); if(g) return g; }
+  return null;
+}
+/* alle Belege und Umsätze je Firma in einem Durchlauf */
+function firmenIndex(){
+  const I = new Map(D.firmen.map(f => [f.id, { belege:[], buch:[] }]));
+  for(const x of D.belege){ const f = firmaVon(x); if(f) I.get(f.id).belege.push(x); }
+  for(const b of D.buchungen){ const f = firmaVon(b); if(f) I.get(f.id).buch.push(b); }
+  for(const [id, z] of I){ for(const b of z.buch) for(const bid of b.belegIds || []) if(!z.belege.some(x => x.id === bid)){ const x = byId('belege', bid); if(x) z.belege.push(x); } }
+  return I;
+}
+const zahlungVon = x => D.buchungen.find(b => b.belegIds?.includes(x.id));
+const aktiv = b => !b.storniertDurch && !b.stornoVon;
+function firmaSummen(z, y){
+  const L = z.buch.filter(b => aktiv(b) && (!y || (b.datum || '').startsWith(y)));
+  return { gezahlt: r2(-L.filter(b => b.betrag < 0).reduce((a, b) => a + b.betrag, 0)), erhalten: r2(L.filter(b => b.betrag > 0).reduce((a, b) => a + b.betrag, 0)), n: L.length, ohneBeleg: L.filter(b => !b.belegIds?.length && !b.keinBeleg).length };
+}
+
+/* ---------- Übersicht ---------- */
+VIEWS.firmen = () => {
+  const y = String(jahr()), I = firmenIndex(), q = (S.firmaSuche || '').toLowerCase();
+  let L = nameSort(D.firmen); if(q) L = L.filter(f => [f.name, f.namen, f.gewerk, f.ort, f.ansprech].join(' ').toLowerCase().includes(q));
+  const vor = firmenVorschlaege();
+  return `<div class="top"><div><div class="lbl">Lieferanten, Dienstleister, Zahler</div><h1>Firmen</h1></div><div class="acts"><button class="btn pri" data-a="firmaEdit">+ Firma anlegen</button></div></div>
+  <div class="stack">
+    ${vor.length ? `<div class="card"><h3>Schon öfter bezahlt, aber noch nicht angelegt</h3><p class="small mut" style="margin:4px 0 10px">Aus deinen Ausgaben. Mit „Anlegen“ werden sie zur Firma; Kontaktdaten kannst du gleich ergänzen.</p><div class="list" style="border:1px solid var(--line)">${vor.map(v => `<div class="li" style="cursor:default"><div class="main"><div class="t1">${esc(v.name)}</div><div class="t2">${v.n} Zahlungen · zuletzt ${dDE(v.zuletzt)}</div></div><div class="amt">${eur(v.summe)}</div><button class="btn sm pri" data-a="firmaAusVorschlag" data-n="${esc(v.name)}">Anlegen</button><button class="btn sm ghost" data-a="firmaVorschlagWeg" data-n="${esc(v.name)}" aria-label="Vorschlag ausblenden">${ic('x',16)}</button></div>`).join('')}</div></div>` : ''}
+    ${D.firmen.length ? `<input type="search" id="fiSuche" style="max-width:420px" placeholder="Suche: Name, Ort, was sie liefert" value="${esc(S.firmaSuche || '')}">
+    <div class="list">${L.map(f => { const z = I.get(f.id), s = firmaSummen(z, y), offen = z.belege.filter(x => !zahlungVon(x)).length;
+      return `<div class="li" data-a="firma" data-id="${f.id}"><div class="main"><div class="t1">${esc(f.name)}</div><div class="t2">${esc([f.gewerk, f.telefon, f.ort].filter(Boolean).join(' · ')) || 'keine Kontaktdaten'}</div><div class="t3"><span class="tag t-gray">${z.belege.length} ${z.belege.length === 1 ? 'Beleg' : 'Belege'}</span>${s.ohneBeleg ? `<span class="tag t-warn">${s.ohneBeleg} ${y} ohne Beleg</span>` : ''}${offen ? `<span class="tag t-warn">${offen} Beleg${offen === 1 ? '' : 'e'} ohne Zahlung</span>` : ''}</div></div><div class="amt">${s.gezahlt ? eur(s.gezahlt) : s.erhalten ? '+' + eur(s.erhalten) : '–'}<div class="xs mut" style="font-weight:400">${s.gezahlt ? 'gezahlt ' : s.erhalten ? 'erhalten ' : ''}${y}</div></div></div>`; }).join('') || '<div class="card empty">Keine Firma gefunden.</div>'}</div>`
+    : `<div class="card empty">Noch keine Firmen. Sie werden automatisch angelegt, wenn die KI eine Rechnung ausliest, oder du legst sie hier an.</div>`}
+  </div>`;
+};
+VIEWS.firmen.after = () => { const i = document.getElementById('fiSuche'); if(i) i.oninput = () => { S.firmaSuche = i.value; clearTimeout(i._t); i._t = setTimeout(() => { rerender(); const j = document.getElementById('fiSuche'); j.focus(); j.setSelectionRange(j.value.length, j.value.length); }, 300); }; };
+
+/* Vorschläge: Ausgaben-Empfänger mit mindestens 2 Zahlungen, die noch keiner Firma zugeordnet sind */
+function firmenVorschlaege(){
+  const weg = new Set((SET.firmaIgnor || []).map(n => normName(n))), G = new Map();
+  for(const b of D.buchungen){ if(!aktiv(b) || b.betrag >= 0 || !b.partner || bereichOf(b) === 'neutral' || firmaVon(b)) continue;
+    const k = normName(b.partner).trim(); if(k.length < 4 || weg.has(' ' + k + ' ')) continue;
+    const g = G.get(k) || { name:b.partner.trim(), n:0, summe:0, zuletzt:'' }; g.n++; g.summe = r2(g.summe - b.betrag); if(b.datum > g.zuletzt) g.zuletzt = b.datum; G.set(k, g); }
+  return [...G.values()].filter(g => g.n >= 2).sort((a, b) => b.n - a.n || b.summe - a.summe).slice(0, 8);
+}
+A.firmaAusVorschlag = el => firmaForm({ name: el.dataset.n });
+A.firmaVorschlagWeg = async el => { SET.firmaIgnor = [...(SET.firmaIgnor || []), el.dataset.n]; await saveSettings(); rerender(); };
+
+/* ---------- Firma ansehen ---------- */
+A.firma = el => { closeModal(true); openFirma(el.dataset.id); };
+function openFirma(id){ F = { id }; openModal({ render: firmaRender, after: () => fillThumbs(document.getElementById('sheet')) }); }
+function firmaRender(){
+  const f = byId('firmen', F.id); if(!f) return { title:'Firma', body:'<div class="card empty">Diese Firma gibt es nicht mehr.</div>' };
+  const z = firmenIndex().get(f.id), web = f.website ? (/^https?:\/\//i.test(f.website) ? f.website : 'https://' + f.website) : '', adr = [f.strasse, [f.plz, f.ort].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const zeile = (l, v) => v ? `<dt>${l}</dt><dd>${v}</dd>` : '';
+  const kontakt = zeile('Ansprechpartner', esc(f.ansprech)) + zeile('Telefon', f.telefon ? `<a href="tel:${esc(f.telefon.replace(/[^\d+]/g, ''))}">${esc(f.telefon)}</a>` : '') + zeile('E-Mail', f.email ? `<a href="mailto:${esc(f.email)}">${esc(f.email)}</a>` : '') + zeile('Website', web ? `<a href="${esc(web)}" target="_blank" rel="noopener">${esc(f.website)}</a>` : '') + zeile('Adresse', adr ? `<a href="https://maps.apple.com/?q=${encodeURIComponent(f.name + ', ' + adr)}" target="_blank" rel="noopener">${esc(adr)}</a>` : '') + zeile('IBAN', esc(ibanSchoen(f.iban))) + zeile('Steuernr.', esc(f.steuernr)) + zeile('Kundennr.', esc(f.kundennr)) + zeile('Auch als', esc(f.namen));
+  /* Belege (Rechnungen) mit Zahlung */
+  const belege = [...z.belege].sort((a, b) => (b.datum || '').localeCompare(a.datum || ''));
+  const bel = belege.map(x => { const b = zahlungVon(x);
+    return `<div class="li" data-a="beleg" data-id="${x.id}">${thumb(x.dateien?.[0], x.dateien)}<div class="main"><div class="t1">${dDE(x.datum)} · ${esc(x.text || (x.richtung === 'E' ? 'Einnahme' : 'Rechnung'))}</div><div class="t2">Beleg ${esc(x.nr)}</div><div class="t3">${b ? `<span class="tag t-ok">${x.richtung === 'E' ? 'erhalten' : 'bezahlt'} ${dDE(b.datum)} · ${esc(kontoName(b.konto))}</span>` : '<span class="tag t-warn">keine Zahlung zugeordnet</span>'}</div></div><div class="amt">${x.richtung === 'E' ? '+' : ''}${eur(x.betrag)}</div></div>`; }).join('');
+  /* Zahlungen ohne Beleg */
+  const ohne = z.buch.filter(b => aktiv(b) && !b.belegIds?.length).sort((a, b) => (b.datum || '').localeCompare(a.datum || ''));
+  /* Summen je Jahr */
+  const jahre = [...new Set(z.buch.filter(aktiv).map(b => (b.datum || '').slice(0, 4)))].filter(Boolean).sort().reverse();
+  const sum = jahre.map(y => { const s = firmaSummen(z, y); return `<tr><td>${y}</td><td class="num">${s.n}</td><td class="num">${s.gezahlt ? eur(s.gezahlt) : '–'}</td><td class="num">${s.erhalten ? eur(s.erhalten) : '–'}</td></tr>`; }).join('');
+  return { title: esc(f.name), wide:true, body:`<div class="g2" style="align-items:start">
+    <div class="stack"><div class="card"><div class="row jb wrap"><div><div class="lbl">${esc(f.gewerk || 'Firma')}</div><h2>${esc(f.name)}</h2></div><button class="btn sm" data-a="firmaEdit" data-id="${f.id}">Bearbeiten</button></div>
+      ${kontakt ? `<dl class="kontakt" style="margin:12px 0 0">${kontakt}</dl>` : '<p class="small mut">Noch keine Kontaktdaten. Liest die KI eine Rechnung dieser Firma aus, werden sie ergänzt.</p>'}
+      ${f.notiz ? `<p class="small" style="white-space:pre-wrap;margin:12px 0 0">${esc(f.notiz)}</p>` : ''}</div>
+      ${sum ? `<div class="card"><h3>Summen je Jahr</h3><table class="t" style="margin-top:8px"><thead><tr><th>Jahr</th><th class="num">Umsätze</th><th class="num">Gezahlt</th><th class="num">Erhalten</th></tr></thead><tbody>${sum}</tbody></table></div>` : ''}</div>
+    <div class="stack"><div class="card"><h3>Rechnungen und Belege</h3>${bel ? `<div class="list" style="margin-top:8px;border:1px solid var(--line)">${bel}</div>` : '<p class="small mut">Noch keine Belege.</p>'}</div>
+      ${ohne.length ? `<div class="card"><h3>Zahlungen ohne Beleg</h3><div class="list" style="margin-top:8px;border:1px solid var(--line)">${ohne.map(b => buchLi(b)).join('')}</div></div>` : ''}</div></div>`,
+    foot:`<button class="btn" data-a="firmaWeg" data-id="${f.id}">Firma löschen</button><button class="btn" data-a="closeModal">Schließen</button>` };
+}
+
+/* ---------- Anlegen / Bearbeiten ---------- */
+A.firmaEdit = el => { const f = byId('firmen', el.dataset.id); closeModal(true); firmaForm(f ? { ...f } : {}); };
+function firmaForm(f){
+  F = { ...f };
+  openModal({ render: () => ({ title: F.id ? 'Firma bearbeiten' : 'Firma anlegen', body:`<div class="card"><div class="fields">${FIRMA_FELDER.map(([k, l, o = {}]) => o.area ? `<label class="field" style="grid-column:1/-1"><span>${l}</span><textarea data-f="${k}" rows="3">${esc(F[k] || '')}</textarea></label>` : `<label class="field"><span>${l}</span><input data-f="${k}" ${o.type ? `type="${o.type}"` : ''} ${o.ph ? `placeholder="${esc(o.ph)}"` : ''} value="${esc(F[k] || '')}"></label>`).join('')}</div>
+    <p class="xs mut" style="margin:10px 0 0">Bank- und Kassenumsätze werden der Firma über den Namen zugeordnet. Steht sie auf dem Kontoauszug anders da (z. B. „METRO DEUTSCHLAND GMBH“), trag diese Schreibweise bei „Andere Schreibweisen“ ein.</p></div>`,
+    foot:`<button class="btn" data-a="closeModal">Abbrechen</button><button class="btn pri" data-a="firmaSichern">Speichern</button>` }) });
+}
+A.firmaSichern = async () => {
+  const name = (F.name || '').trim(); if(!name) return alert('Bitte den Firmennamen eingeben.');
+  const doppelt = D.firmen.find(f => f.id !== F.id && nameGleich(f.name, name)); if(doppelt && !confirm(`Es gibt schon „${doppelt.name}“. Trotzdem als eigene Firma speichern?`)) return;
+  const o = Object.fromEntries(Object.entries(F).filter(([k]) => !k.startsWith('_'))); o.name = name; if(o.iban) o.iban = normIban(o.iban);
+  const f = await save('firmen', o, F.id ? 'Firma geändert' : 'Firma angelegt'); await closeModal(true); rerender(); openFirma(f.id);
+};
+A.firmaWeg = async el => { const f = byId('firmen', el.dataset.id); if(!f || !confirm(`Firma „${f.name}“ löschen?\n\nBelege und Umsätze bleiben unverändert, nur die Kontaktdaten gehen verloren.`)) return;
+  for(const c of ['belege','buchungen']) for(const o of D[c].filter(o => o.firmaId === f.id)){ delete o.firmaId; await save(c, o); }
+  await remove('firmen', f.id, 'Firma gelöscht'); await closeModal(true); rerender(); };
+
+/* Umsatz oder Beleg einer anderen Firma zuordnen */
+function firmaZeile(o, coll){
+  const f = firmaVon(o);
+  return `<div class="row wrap" style="gap:8px;margin-top:10px"><span class="small mut">Firma:</span>${f ? `<button class="btn sm" data-a="firma" data-id="${f.id}">${ic('firma',16)} ${esc(f.name)}</button>` : ''}${D.firmen.length ? `<select style="max-width:240px" aria-label="Firma zuordnen" data-a="firmaSetzen" data-c="${coll}" data-id="${o.id}">${opt('', f ? 'andere wählen …' : '– keine – zuordnen …', '')}${nameSort(D.firmen).filter(x => x !== f).map(x => opt(x.id, x.name, '')).join('')}</select>` : ''}</div>`;
+}
+A.firmaSetzen = async el => { if(!el.value) return; const o = byId(el.dataset.c, el.dataset.id); o.firmaId = el.value; await save(el.dataset.c, o, 'Firma zugeordnet'); drawModal(); rerenderBehind(); };
+
+/* KI: Firma zum ausgelesenen Beleg finden, anlegen oder Kontaktdaten ergänzen (nur Ausgaben) */
+function firmaKiStatus(k, name){
+  if(!k || k.richtung !== 'A' || !(name || '').trim()) return null;
+  const f = firmaZuName(name), fi = k.firma || {};
+  return { f, neu: !f, ibanAnders: !!(f && f.iban && fi.iban && normIban(f.iban) !== normIban(fi.iban)), iban: fi.iban };
+}
+async function firmaAusKi(k, name){
+  const st = firmaKiStatus(k, name); if(!st) return null; const fi = k.firma || {};
+  if(st.neu) return save('firmen', { name: name.trim(), ...Object.fromEntries(Object.entries(fi).filter(([, v]) => v)) }, 'Firma angelegt (KI)');
+  const f = st.f; let neu = false;
+  for(const [key, v] of Object.entries(fi)) if(v && !f[key]){ f[key] = v; neu = true; }
+  if(neu) await save('firmen', f, 'Kontaktdaten ergänzt (KI)');
+  return f;
+}
+function firmaKiHinweis(k, name){
+  const st = firmaKiStatus(k, name); if(!st) return '';
+  if(st.ibanAnders) return `<div class="note warn small" style="margin-top:10px"><b>Achtung, andere IBAN.</b> Gespeichert bei ${esc(st.f.name)}: ${esc(ibanSchoen(st.f.iban))}. Auf dem Beleg: ${esc(ibanSchoen(st.iban))}. Vor dem Überweisen bei der Firma unter der bekannten Telefonnummer nachfragen.</div>`;
+  return `<p class="xs mut" style="margin:8px 0 0">${st.neu ? `„${esc(name.trim())}“ wird beim Speichern unter Firmen angelegt${Object.values(k.firma || {}).some(Boolean) ? ', mit den Kontaktdaten vom Beleg' : ''}.` : `Gehört zur Firma <b>${esc(st.f.name)}</b>.`}</p>`;
+}
+
+/* =====================================================================
+   Belegansicht im Vollbild – wie in der App „Sanierungskosten“:
+   Bilder und ALLE Seiten einer PDF (Safari zeigt in eingebetteten PDFs
+   nur die erste Seite, in der Home-Bildschirm-App oft gar nichts).
+   pdf.js liegt als eigene Dateien unter lib/pdfjs und wird erst beim
+   ersten Öffnen einer PDF geladen. Die Leiste sitzt unten, weil iPadOS
+   den Bereich hinter der Statusleiste unscharf zeichnet.
+   ===================================================================== */
+let pdfjs = null, VW = null;
+async function ladePdfjs(){
+  if(!pdfjs){ const m = await import(new URL('lib/pdfjs/pdf.js', document.baseURI).href); m.GlobalWorkerOptions.workerSrc = new URL('lib/pdfjs/pdf.worker.js', document.baseURI).href; pdfjs = m; }
+  return pdfjs;
+}
+const pdfPfad = p => new URL('lib/pdfjs/' + p, document.baseURI).href;
+async function pdfOeffnen(data){
+  const lib = await ladePdfjs();
+  /* Kopie übergeben, weil pdf.js den Speicher an seinen Worker abgibt */
+  return lib.getDocument({ data:new Uint8Array(data.slice(0)), standardFontDataUrl:pdfPfad('fonts/'), wasmUrl:pdfPfad('wasm/'), isEvalSupported:false });
+}
+
+/* Einstieg: data-a="datei" data-id="<fileId>" und optional data-liste="id1,id2,…" (mehrere Dateien eines Belegs) */
+A.datei = el => belegAnsicht((el.dataset.liste || el.dataset.id).split(','), el.dataset.id);
+async function belegAnsicht(ids, start){
+  ids = ids.filter(Boolean); const i = Math.max(0, ids.indexOf(start)); const id = ids[i] || ids[0];
+  const f = await store.getFile(id); if(!f) throw new Error('Die Belegdatei ist auf diesem Gerät nicht vorhanden.');
+  vwZu(); const v = document.getElementById('vw'), bild = /^image/.test(f.type), lauf = VW = { zoom:1, seiten:[], ids, i };
+  const nav = ids.length > 1 ? `<button class="btn sm" data-a="vwDatei" data-v="-1" ${i ? '' : 'disabled'} aria-label="Vorherige Datei">‹</button><span class="vdat">Datei ${i + 1}/${ids.length}</span><button class="btn sm" data-a="vwDatei" data-v="1" ${i < ids.length - 1 ? '' : 'disabled'} aria-label="Nächste Datei">›</button>` : '';
+  v.innerHTML = `<div class="vb" tabindex="0"><div class="vs">${bild ? `<img src="${await fileUrl(f.id)}" alt="${esc(f.name)}">` : '<div class="vinfo">Beleg wird geöffnet …</div>'}</div></div>
+    <div class="vh"><div class="vn"><span class="vname">${esc(f.name)}</span><span id="vseite"></span></div><div class="vk"><button class="btn sm" data-a="vwZu">Schließen</button><button class="btn sm" data-a="vwZoom" data-v="-1" aria-label="Kleiner">−</button><button class="btn sm" data-a="vwZoom" data-v="1" aria-label="Größer">+</button>${nav}<span class="f1"></span><button class="btn sm" data-a="vwTeilen" data-id="${f.id}">Teilen</button></div></div>`;
+  v.classList.add('open'); document.body.style.overflow = 'hidden'; v.querySelector('.vb').focus();
+  const vb = v.querySelector('.vb'), vs = v.querySelector('.vs'); vwBreite();
+  if(bild) return;
+  try {
+    lauf.task = await pdfOeffnen(f.data);
+    const doc = await lauf.task.promise; if(VW !== lauf) return;
+    const s1 = await doc.getPage(1), v1 = s1.getViewport({ scale:1 }); if(VW !== lauf) return; vs.innerHTML = '';
+    for(let n = 1; n <= doc.numPages; n++){ const d = document.createElement('div'); d.className = 'vp'; d.style.aspectRatio = `${v1.width} / ${v1.height}`; d.setAttribute('role', 'img'); d.setAttribute('aria-label', `Seite ${n} von ${doc.numPages}`); vs.append(d); lauf.seiten.push({ n, d, sichtbar:false }); }
+    /* nur Seiten in der Nähe zeichnen, sonst reicht der Speicher bei langen Dokumenten nicht */
+    lauf.io = new IntersectionObserver(es => { for(const e of es){ const s = lauf.seiten.find(s => s.d === e.target); s.sichtbar = e.isIntersecting; if(s.sichtbar) zeichne(lauf, doc, s); else { s.d.replaceChildren(); s.breite = 0; } } }, { root:vb, rootMargin:'100% 0px' });
+    lauf.neu = () => lauf.seiten.filter(s => s.sichtbar).forEach(s => zeichne(lauf, doc, s)); lauf.seiten.forEach(s => lauf.io.observe(s.d));
+    const zeige = () => { const m = vb.getBoundingClientRect(), mitte = m.top + m.height / 2, s = lauf.seiten.find(s => s.d.getBoundingClientRect().bottom >= mitte) || lauf.seiten.at(-1), t = document.getElementById('vseite'); if(t) t.textContent = `Seite ${s.n} von ${doc.numPages}`; };
+    vb.addEventListener('scroll', zeige, { passive:true }); zeige();
+  } catch(e){
+    if(VW !== lauf) return; console.warn(e);
+    if(e.name === 'PasswordException'){ vs.innerHTML = '<div class="vinfo">Diese PDF ist mit einem Passwort geschützt. Über „Teilen“ kannst du sie in einer anderen App öffnen.</div>'; return; }
+    /* pdf.js nicht verfügbar (z. B. App als einzelne Datei geöffnet): Browser-Anzeige versuchen */
+    vs.innerHTML = `<iframe class="vframe" src="${await fileUrl(f.id)}" title="${esc(f.name)}"></iframe><div class="vinfo" style="padding:12px">Wird nichts angezeigt? Über „Teilen“ kannst du die PDF in einer anderen App öffnen.</div>`;
+  }
+}
+async function zeichne(lauf, doc, s){
+  const b = Math.round(s.d.clientWidth); if(!b || s.breite === b) return; s.breite = b;
+  try { const p = await doc.getPage(s.n), v0 = p.getViewport({ scale:1 }); s.d.style.aspectRatio = `${v0.width} / ${v0.height}`;
+    const px = Math.min(b * Math.max(2, window.devicePixelRatio || 1), Math.sqrt(9e6 * v0.width / v0.height)), vp = p.getViewport({ scale:px / v0.width }), c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    await p.render({ canvas:c, canvasContext:c.getContext('2d'), viewport:vp }).promise;
+    if(VW === lauf && s.sichtbar && s.breite === b) s.d.replaceChildren(c);
+  } catch(e){ if(VW === lauf) console.warn('Seite', s.n, e); }
+}
+function vwBreite(){ const vs = document.querySelector('#vw .vs'), vb = vs?.parentElement; if(vs && VW) vs.style.width = Math.round(Math.min(vb.clientWidth - 16, 1000) * VW.zoom) + 'px'; }
+A.vwZoom = el => { const vb = document.querySelector('#vw .vb'), rel = (vb.scrollTop + vb.clientHeight / 2) / vb.scrollHeight; VW.zoom = Math.min(3, Math.max(.5, VW.zoom * (el.dataset.v > 0 ? 1.25 : .8))); vwBreite(); vb.scrollTop = rel * vb.scrollHeight - vb.clientHeight / 2; vb.scrollLeft = (vb.scrollWidth - vb.clientWidth) / 2; VW.neu?.(); };
+A.vwDatei = el => { if(!VW) return; const j = VW.i + +el.dataset.v; if(j >= 0 && j < VW.ids.length) belegAnsicht(VW.ids, VW.ids[j]); };
+function vwZu(){ const v = document.getElementById('vw'); if(!v) return; const war = v.classList.contains('open'); v.classList.remove('open'); v.innerHTML = ''; VW?.io?.disconnect(); VW?.task?.destroy?.().catch(() => {}); VW = null; if(war && !M) document.body.style.overflow = ''; }
+A.vwZu = () => vwZu();
+A.vwTeilen = async el => {
+  const f = await store.getFile(el.dataset.id); if(!f) return;
+  const datei = new File([f.data], f.name, { type:f.type });
+  if(navigator.canShare?.({ files:[datei] })){ try { await navigator.share({ files:[datei], title:f.name }); } catch(e){ if(e.name !== 'AbortError') throw e; } return; }
+  download(datei, f.name);
+};
+window.addEventListener('resize', () => { if(VW){ vwBreite(); VW.neu?.(); } });
+document.addEventListener('keydown', e => { if(!VW) return; if(e.key === 'Escape'){ e.stopImmediatePropagation(); vwZu(); } }, true);
+
+/* Erste Seite einer PDF als Vorschau (Beleg-Ansicht, Miniaturen). Ergebnis: Daten-URL oder null */
+const vorschauCache = new Map();
+function pdfVorschau(fileId, breite = 600){
+  const key = fileId + '@' + breite; if(vorschauCache.has(key)) return vorschauCache.get(key);
+  const p = (async () => {
+    try { const f = await store.getFile(fileId); if(!f) return null;
+      const task = await pdfOeffnen(f.data), doc = await task.promise, s = await doc.getPage(1), v0 = s.getViewport({ scale:1 }), vp = s.getViewport({ scale:breite / v0.width });
+      const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+      await s.render({ canvas:c, canvasContext:c.getContext('2d'), viewport:vp }).promise;
+      const url = c.toDataURL('image/jpeg', .8); task.destroy().catch(() => {}); return { url, seiten:doc.numPages };
+    } catch(e){ console.warn('Vorschau', e); return null; }
+  })();
+  vorschauCache.set(key, p); return p;
+}
 
 /* =====================================================================
    Einstellungen, Datensicherung, Start
@@ -1934,7 +2191,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.2 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.3 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
