@@ -481,6 +481,13 @@ function festErgebnis(f){
 
 /* --- Umsatznummern für den Jahresexport (stabil, einmal vergeben) --- */
 function unrPrefix(b){ const y = b.datum.slice(0,4); const B = BER[bereichOf(b)] || { code:'X' }; return y + '-' + B.code + richtung(b) + '-'; }
+/* Für die Datensicherung: Umsatznummern nur vorläufig im Speicher vergeben, danach alles zurücksetzen (nichts wird gespeichert) */
+async function mitVorlaeufigenNummern(y, fn){
+  const list = yearBuchungen(y).sort((a,b) => (a.datum + a.createdAt).localeCompare(b.datum + b.createdAt)), max = {}, alt = [];
+  for(const b of list) if(b.unr && b.unr.startsWith(unrPrefix(b))){ const p = unrPrefix(b); max[p] = Math.max(max[p] || 0, +b.unr.slice(p.length)); }
+  for(const b of list){ const p = unrPrefix(b); if(b.unr && b.unr.startsWith(p)) continue; alt.push([b, b.unr]); max[p] = (max[p] || 0) + 1; b.unr = p + String(max[p]).padStart(4,'0') + '*'; }
+  try { return await fn(); } finally { for(const [b, u] of alt){ if(u === undefined) delete b.unr; else b.unr = u; } }
+}
 async function vergebeUmsatznummern(y){
   const list = yearBuchungen(y).sort((a,b) => (a.datum + a.createdAt).localeCompare(b.datum + b.createdAt));
   const max = {};
@@ -1531,6 +1538,16 @@ function buildCsv(grp){
   lines.push(['Summe','','','','','','',csvNum(sum)].map(csvCell).join(';'));
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
+/* CSV-Dateien, Belege-PDF und LIESMICH in eine ZIP (Jahresexport und Datensicherung) */
+function jahresDateienInZip(zip, y, g, ohne, pdfBytes, dir = ''){
+      for(const grp of g) zip.file(dir + 'CSV/' + y + '_' + grp.B.code + '_' + safeName(grp.B.name) + '_' + (grp.R === 'E' ? 'Einnahmen' : 'Ausgaben') + '.csv', buildCsv(grp));
+      const sumLines = ['Bereich;Einnahmen;Ausgaben;Ergebnis;Anzahl Umsätze']; const erg = ergebnis(yearBuchungen(y));
+      for(const B of BEREICHE){ const o = erg[B.id]; sumLines.push([B.name, csvNum(o.ein), csvNum(o.aus), csvNum(o.ein - o.aus), yearBuchungen(y).filter(b => bereichOf(b) === B.id).length].map(csvCell).join(';')); }
+      if(ohne.length) sumLines.push(['OHNE BEREICH (nicht nummeriert)', csvNum(erg._ohne.ein), csvNum(erg._ohne.aus), csvNum(erg._ohne.ein - erg._ohne.aus), ohne.length].map(csvCell).join(';'));
+      zip.file(dir + 'CSV/' + y + '_0_Uebersicht.csv', '\uFEFF' + sumLines.join('\r\n') + '\r\n');
+      if(pdfBytes) zip.file(dir + y + '_Belege.pdf', pdfBytes);
+      zip.file(dir + 'LIESMICH.txt', `Jahresabschluss ${y} – ${SET.verein}\r\nErstellt am ${dDE(today())} mit der Vereinskasse.\r\n\r\nUmsatznummer: JAHR-BereichRichtung-laufende Nummer\r\n  Bereich: I = ideeller Bereich, V = Vermögensverwaltung, Z = Zweckbetrieb, W = wirtschaftlicher Geschäftsbetrieb, N = Geldtransit\r\n  Richtung: E = Einnahme, A = Ausgabe\r\n  Beispiel: ${y}-WA-0012 = 12. Ausgabe im wirtschaftlichen Geschäftsbetrieb.\r\nDie Belege in ${y}_Belege.pdf tragen oben dieselbe Nummer. Die Spalte "Belegseite in PDF" nennt die Seite.\r\nBeträge: Einnahmen positiv, Ausgaben negativ, Dezimalkomma.\r\n`);
+}
 A.jahresExport = async el => {
   const only = el.dataset.only || ''; const y = jahr();
   if(typeof PDFLib === 'undefined' || typeof JSZip === 'undefined') return alert('Export-Bibliotheken fehlen.');
@@ -1554,14 +1571,7 @@ A.exGo = async () => {
     exProgress('CSV-Dateien werden erstellt …', 92);
     if(only === 'pdf'){ download(new Blob([pdfBytes], { type:'application/pdf' }), safeName(y + '_Belege_' + (SET.verein||'')) + '.pdf'); }
     else {
-      const zip = new JSZip();
-      for(const grp of g) zip.file('CSV/' + y + '_' + grp.B.code + '_' + safeName(grp.B.name) + '_' + (grp.R === 'E' ? 'Einnahmen' : 'Ausgaben') + '.csv', buildCsv(grp));
-      const sumLines = ['Bereich;Einnahmen;Ausgaben;Ergebnis;Anzahl Umsätze']; const erg = ergebnis(yearBuchungen(y));
-      for(const B of BEREICHE){ const o = erg[B.id]; sumLines.push([B.name, csvNum(o.ein), csvNum(o.aus), csvNum(o.ein - o.aus), yearBuchungen(y).filter(b => bereichOf(b) === B.id).length].map(csvCell).join(';')); }
-      if(ohne.length) sumLines.push(['OHNE BEREICH (nicht nummeriert)', csvNum(erg._ohne.ein), csvNum(erg._ohne.aus), csvNum(erg._ohne.ein - erg._ohne.aus), ohne.length].map(csvCell).join(';'));
-      zip.file('CSV/' + y + '_0_Uebersicht.csv', '\uFEFF' + sumLines.join('\r\n') + '\r\n');
-      if(pdfBytes) zip.file(y + '_Belege.pdf', pdfBytes);
-      zip.file('LIESMICH.txt', `Jahresabschluss ${y} – ${SET.verein}\r\nErstellt am ${dDE(today())} mit der Vereinskasse.\r\n\r\nUmsatznummer: JAHR-BereichRichtung-laufende Nummer\r\n  Bereich: I = ideeller Bereich, V = Vermögensverwaltung, Z = Zweckbetrieb, W = wirtschaftlicher Geschäftsbetrieb, N = Geldtransit\r\n  Richtung: E = Einnahme, A = Ausgabe\r\n  Beispiel: ${y}-WA-0012 = 12. Ausgabe im wirtschaftlichen Geschäftsbetrieb.\r\nDie Belege in ${y}_Belege.pdf tragen oben dieselbe Nummer. Die Spalte "Belegseite in PDF" nennt die Seite.\r\nBeträge: Einnahmen positiv, Ausgaben negativ, Dezimalkomma.\r\n`);
+      const zip = new JSZip(); jahresDateienInZip(zip, y, g, ohne, pdfBytes);
       exProgress('ZIP wird gepackt …', 96);
       const blob = await zip.generateAsync({ type:'blob', compression:'DEFLATE', compressionOptions:{ level:6 } });
       download(blob, base + '.zip');
@@ -2614,46 +2624,58 @@ function syncBanner(){
   return `<div class="note warn row jb wrap" style="margin-bottom:12px"><span><b>${n === 1 ? '1 Änderung' : n + ' Änderungen'} noch nicht gesichert.</b> Vor dem Schließen bitte sichern.</span><button class="btn sm pri" data-a="syncSave">Jetzt sichern</button></div>`;
 }
 
-/* ---------- Datei bauen / einlesen ---------- */
-async function buildDataZip(){
-  const zip = new JSZip(); const stand = datenStand();
-  const data = { app:'vereinskasse', version:1, erstellt: nowIso(), stand, daten:{} };
+/* ---------- Datei bauen / einlesen ----------
+   Wie in der App „Sanierungskosten“: genau EINE Datei mit immer gleichem Namen (nur dann bietet iOS
+   beim Sichern „Ersetzen“ an). Darin: alle Daten, alle Belege und auf Wunsch die Jahresauswertung
+   (CSV je Bereich + Belege-PDF) des gewählten Jahres. */
+async function buildDataZip(mitAuswertung, progress = () => {}){
+  const zip = new JSZip(), stand = datenStand(), y = jahr();
+  if(mitAuswertung){
+    await mitVorlaeufigenNummern(y, async () => {
+      const { g, ohne } = exportGruppen(y), pdf = await buildBelegPdf(y, g, ohne, (m, p) => progress('Jahresauswertung: ' + m, p * .7));
+      jahresDateienInZip(zip, y, g, ohne, pdf, `Jahresauswertung_${y}/`);
+      zip.file(`Jahresauswertung_${y}/VORLAEUFIG.txt`, `Stand ${zeit(stand)}. Umsatznummern mit * sind vorläufig. Endgültig werden sie erst mit dem Jahresexport unter Berichte vergeben.\r\n`);
+    });
+  }
+  progress('Daten und Belege werden verpackt …', 75);
+  const data = { app:'vereinskasse', version:2, erstellt: nowIso(), stand, daten:{} };
   for(const c of COLLS) data.daten[c] = D[c].map(o => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_'))));
   zip.file('daten.json', JSON.stringify(data));
   const meta = {};
-  for(const f of await store.allFiles()){ zip.file('dateien/' + f.id, f.data, { binary:true }); meta[f.id] = { name:f.name, type:f.type, size:f.size, createdAt:f.createdAt }; }
+  /* Fotos und PDFs sind schon komprimiert: nur ablegen, das geht viel schneller */
+  for(const f of await store.allFiles()){ zip.file('dateien/' + f.id, f.data, { binary:true, compression:'STORE' }); meta[f.id] = { name:f.name, type:f.type, size:f.size, createdAt:f.createdAt }; }
   zip.file('dateien.json', JSON.stringify(meta));
-  const blob = await zip.generateAsync({ type:'blob', compression:'DEFLATE', compressionOptions:{ level:6 } });
+  const blob = await zip.generateAsync({ type:'blob', compression:'DEFLATE', compressionOptions:{ level:6 } }, m => progress('ZIP wird gepackt …', 75 + m.percent * .25));
   return { blob, stand };
 }
+/* erst alles einlesen und prüfen, dann erst die Daten auf dem Gerät ersetzen */
 async function readDataZip(file){
-  let zip; try { zip = await JSZip.loadAsync(await file.arrayBuffer()); } catch(_){ throw new Error('Das ist keine gültige Datei der Vereinskasse.'); }
-  const dj = zip.file('daten.json'); if(!dj) throw new Error('Das ist keine Datei der Vereinskasse.');
-  const data = JSON.parse(await dj.async('string')); if(data.app !== 'vereinskasse') throw new Error('Das ist keine Datei der Vereinskasse.');
+  const falsch = new Error(`Das ist keine Sicherung der Vereinskasse. Bitte die Datei ${SYNC_DATEI} wählen.`);
+  let zip, data; try { zip = await JSZip.loadAsync(await file.arrayBuffer()); data = JSON.parse(await zip.file('daten.json').async('string')); } catch(_){ throw falsch; }
+  if(data.app !== 'vereinskasse' || !data.daten) throw falsch;
   if(!data.stand){ let m = ''; for(const c of COLLS) for(const o of (data.daten[c] || [])){ const t = o.updatedAt || o.ts || ''; if(t > m) m = t; } data.stand = m; }
-  return { zip, data };
+  const meta = JSON.parse(await zip.file('dateien.json')?.async('string') || '{}'), dateien = [];
+  for(const [id, m] of Object.entries(meta)){ const f = zip.file('dateien/' + id); if(!f) throw new Error('Die Sicherung ist unvollständig, ein Beleg fehlt darin. Es wurde nichts geändert.'); dateien.push({ id, ...m, data: await f.async('arraybuffer') }); }
+  return { data, dateien };
 }
-async function importData(zip, data){
-  const mj = zip.file('dateien.json'); const meta = mj ? JSON.parse(await mj.async('string')) : {};
+async function importData({ data, dateien }){
   await store.clear(); urlCache.clear();
   for(const c of COLLS){ D[c] = data.daten[c] || []; for(const o of D[c]) await store.put(c, o); }
-  for(const [id, m] of Object.entries(meta)){ const f = zip.file('dateien/' + id); if(f) await store.putFile({ id, ...m, data: await f.async('arraybuffer') }); }
+  for(const f of dateien) await store.putFile(f);
   SET = D.settings.find(s => s.id === 'main') || null;
 }
 
 /* ---------- Laden ---------- */
 A.syncLoad = async () => {
   const [file] = await pickFiles('.zip,application/zip,application/x-zip-compressed', false); if(!file) return;
+  toast('Datei wird geprüft …', 20000);
   let r; try { r = await readDataZip(file); } catch(e){ return alert(e.message); }
   const lokal = datenStand(), offen = ungesichert(), fs = r.data.stand || '';
   if(lokal && fs === lokal){ setSyncMeta({ ...syncMeta(), stand: lokal, geladen: nowIso(), datei: file.name }); await closeModal(true); toast('Schon aktuell – Stand ' + zeit(fs)); return render(); }
-  if(lokal && offen && fs < lokal){
-    if(!confirm('Achtung: Auf diesem Gerät gibt es ' + offen + ' Änderung(en), die NICHT in der Datei sind.\n\nDatei: Stand ' + zeit(fs) + '\nGerät: Stand ' + zeit(lokal) + '\n\nWenn du die Datei lädst, gehen diese Änderungen verloren. Trotzdem laden?')) return;
-  } else if(lokal && fs < lokal){
-    if(!confirm('Die gewählte Datei (Stand ' + zeit(fs) + ') ist älter als die Daten auf diesem Gerät (Stand ' + zeit(lokal) + ').\n\nTrotzdem die ältere Datei laden?')) return;
-  }
-  toast('Datenstand wird geladen …');
-  await importData(r.zip, r.data);
+  if(lokal && offen && !confirm('Achtung: Auf diesem Gerät gibt es ' + offen + ' Änderung(en), die nicht gesichert sind.\n\nDatei: Stand ' + zeit(fs) + '\nGerät: Stand ' + zeit(lokal) + '\n\nBeim Laden gehen sie verloren. Trotzdem laden?')) return;
+  if(lokal && !offen && fs < lokal && !confirm('Die gewählte Datei (Stand ' + zeit(fs) + ') ist älter als die Daten auf diesem Gerät (Stand ' + zeit(lokal) + ').\n\nTrotzdem die ältere Datei laden?')) return;
+  toast('Datenstand wird geladen …', 20000);
+  await importData(r);
   await logIt('Datenstand geladen aus ' + file.name + ' (Stand ' + fs + ')', 'settings', 'main');
   setSyncMeta({ stand: datenStand(), geladen: nowIso(), datei: file.name });
   await closeModal(true); toast('Geladen – Stand ' + zeit(fs));
@@ -2662,17 +2684,29 @@ A.syncLoad = async () => {
 A.restore = A.syncLoad;
 
 /* ---------- Sichern ---------- */
+const groesse = n => n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+/* Auf iPad/iPhone über „Teilen → In Dateien sichern → Ersetzen“. Herunterladen würde dort nummerierte Kopien erzeugen. */
+const teilbar = () => matchMedia('(pointer:coarse)').matches && !!navigator.canShare?.({ files:[new File([''], SYNC_DATEI, { type:'application/zip' })] });
+async function baueSicherung(){
+  const ref = F; ref.step = 'bau'; ref.fehler = ''; ref.msg = 'Wird erstellt …'; ref.pct = 2; drawModal();
+  const prog = (m, p) => { ref.msg = m; ref.pct = p; if(F !== ref) return; const a = document.getElementById('symsg'), b = document.getElementById('sybar'); if(a) a.textContent = m; if(b) b.style.width = Math.round(p) + '%'; };
+  let r;
+  try { r = await buildDataZip(ref.mitAuswertung, prog); }
+  catch(e){ console.error(e); if(!ref.mitAuswertung) throw e; ref.fehler = 'Die Jahresauswertung konnte nicht erstellt werden (' + e.message + '). Die Sicherung enthält trotzdem alle Daten und Belege.'; r = await buildDataZip(false, prog); }
+  ref.blob = r.blob; ref.stand = r.stand; ref.step = 'bereit'; if(F === ref) drawModal();
+}
 A.syncSave = async () => {
-  F = { step:'bau' };
+  F = { step:'bau', mitAuswertung: !syncMeta().ohneAuswertung };
   openModal({ render: () => ({ title:'Datenstand sichern', body: F.step === 'bau'
-      ? `<div class="card"><p>Datei wird erstellt …</p><div class="bar"><i style="width:60%"></i></div></div>`
-      : `<div class="stack"><div class="card"><div class="row jb"><b>${SYNC_DATEI}</b><span class="mut small">${F.blob.size < 1048576 ? Math.max(1, Math.round(F.blob.size/1024)) + ' KB' : (F.blob.size/1048576).toFixed(1) + ' MB'}</span></div><div class="small mut">Stand ${zeit(F.stand)}</div></div>
-         <div class="note info small">So geht's: Auf <b>„In Dateien sichern“</b> tippen → im Teilen-Menü <b>„In Dateien sichern“</b> wählen → deinen Ordner wählen (heute <b>iCloud Drive › Vereinskasse</b>, später <b>fritz.nas</b>) → bei der Frage <b>„Ersetzen“</b> tippen.</div>
-         ${F.fehler ? `<div class="note warn small">${esc(F.fehler)}</div>` : ''}</div>`,
-    foot: F.step === 'bau' ? '' : `<button class="btn" data-a="closeModal">Abbrechen</button>${navigator.canShare ? '' : ''}<button class="btn" data-a="syncDl">Herunterladen</button><button class="btn pri" data-a="syncShare">In Dateien sichern</button>` }) });
-  try { const r = await buildDataZip(); F.blob = r.blob; F.stand = r.stand; F.step = 'bereit'; drawModal(); }
-  catch(e){ console.error(e); await closeModal(true); alert('Sichern fehlgeschlagen: ' + e.message); }
+      ? `<div class="card"><p id="symsg" style="margin-top:0">${esc(F.msg || 'Wird erstellt …')}</p><div class="bar"><i id="sybar" style="width:${Math.round(F.pct || 2)}%"></i></div></div>`
+      : `<div class="stack"><div class="card"><div class="row jb"><b>${SYNC_DATEI}</b><span class="mut small">${groesse(F.blob.size)}</span></div><div class="small mut">Stand ${zeit(F.stand)} · alle Daten und Belege${F.mitAuswertung && !F.fehler ? ` und die Jahresauswertung ${jahr()} (CSV + Belege-PDF)` : ''}</div></div>
+         <label class="row small" style="gap:8px"><input type="checkbox" data-a="syncAuswertung" ${F.mitAuswertung ? 'checked' : ''}> Jahresauswertung ${jahr()} (CSV je Bereich + Belege-PDF) mit in die ZIP</label>
+         ${F.fehler ? `<div class="note warn small">${esc(F.fehler)}</div>` : ''}
+         <div class="note info small">${teilbar() ? `Auf <b>„In Dateien sichern“</b> tippen → im Teilen-Menü <b>„In Dateien sichern“</b> → deinen Ordner wählen (heute <b>iCloud Drive › Vereinskasse</b>, später <b>fritz.nas</b>) → <b>„Ersetzen“</b> tippen. So gibt es immer nur eine aktuelle Datei.` : `Die Datei wird heruntergeladen. Lege sie in deinen Ordner und ersetze die alte Datei ${SYNC_DATEI}.`}</div></div>`,
+    foot: F.step === 'bau' ? '' : `<button class="btn" data-a="closeModal">Abbrechen</button>${teilbar() ? '<button class="btn" data-a="syncDl">Herunterladen</button><button class="btn pri" data-a="syncShare">In Dateien sichern</button>' : '<button class="btn pri" data-a="syncDl">Herunterladen</button>'}` }) });
+  try { await baueSicherung(); } catch(e){ console.error(e); await closeModal(true); alert('Sichern fehlgeschlagen: ' + e.message); }
 };
+A.syncAuswertung = async el => { F.mitAuswertung = el.checked; setSyncMeta({ ...syncMeta(), ohneAuswertung: !el.checked }); try { await baueSicherung(); } catch(e){ alert('Sichern fehlgeschlagen: ' + e.message); } };
 async function syncDone(weg){
   SET.letztesBackup = nowIso(); await saveSettings();
   await logIt('Datenstand gesichert (' + weg + ')', 'settings', 'main');
@@ -2681,12 +2715,11 @@ async function syncDone(weg){
 }
 A.syncShare = async () => {
   const file = new File([F.blob], SYNC_DATEI, { type:'application/zip' });
-  if(navigator.canShare && navigator.canShare({ files:[file] })){
-    try { await navigator.share({ files:[file], title:'Vereinskasse – Datenstand' }); await syncDone('Teilen-Menü'); }
-    catch(e){ if(e.name === 'AbortError') return; F.fehler = 'Teilen nicht möglich (' + e.message + '). Nutze „Herunterladen“.'; drawModal(); }
-  } else { F.fehler = 'Dieser Browser kann Dateien nicht über das Teilen-Menü sichern. Nutze „Herunterladen“.'; drawModal(); }
+  if(!navigator.canShare?.({ files:[file] })) return A.syncDl();
+  try { await navigator.share({ files:[file] }); await syncDone('Teilen-Menü'); }
+  catch(e){ if(e.name === 'AbortError') return; F.fehler = 'Teilen nicht möglich (' + e.message + '). Nutze „Herunterladen“.'; drawModal(); }
 };
-A.syncDl = async () => { download(F.blob, SYNC_DATEI); if(confirm('Wurde die Datei gespeichert?\n\nTipp: In den iPad-Einstellungen unter Apps › Safari › Downloads kannst du „iCloud Drive“ als Ziel wählen – dann landet sie dort automatisch.')) await syncDone('Download'); };
+A.syncDl = async () => { download(F.blob, SYNC_DATEI); setTimeout(async () => { if(F.blob && confirm('Wurde die Datei gespeichert?')) await syncDone('Download'); }, 1200); };
 
 /* ---------- Beim Start fragen ---------- */
 function syncStart(){
