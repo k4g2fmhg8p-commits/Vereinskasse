@@ -219,7 +219,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
    Methoden. Jeder Datensatz hat id (UUID), createdAt und updatedAt, damit
    sich ein Abgleich zwischen Geräten später sauber bauen lässt.
    ===================================================================== */
-const COLLS = ['settings','konten','kategorien','feste','staende','buchungen','belege','regeln','zaehlungen','log','eingang','firmen'];
+const COLLS = ['settings','konten','kategorien','feste','staende','buchungen','belege','regeln','zaehlungen','log','eingang','firmen','festgeld'];
 
 class LocalAdapter {
   constructor(name){ this.name = name; }
@@ -227,7 +227,7 @@ class LocalAdapter {
     return new Promise((res, rej) => {
       if(!('indexedDB' in window)) return rej(new Error('Dieser Browser hat keinen lokalen Speicher (IndexedDB).'));
       const to = setTimeout(() => rej(new Error('Der lokale Speicher antwortet nicht.')), 5000);
-      let r; try { r = indexedDB.open(this.name, 3); } catch(e){ clearTimeout(to); return rej(e); }
+      let r; try { r = indexedDB.open(this.name, 4); } catch(e){ clearTimeout(to); return rej(e); }
       r.onupgradeneeded = () => { const d = r.result; for(const c of [...COLLS,'files']) if(!d.objectStoreNames.contains(c)) d.createObjectStore(c,{keyPath:'id'}); };
       r.onsuccess = () => { clearTimeout(to); this.db = r.result; res(); };
       r.onerror = () => { clearTimeout(to); rej(r.error || new Error('Speicher nicht verfügbar')); };
@@ -283,11 +283,12 @@ async function saveSettings(){ SET.id = 'main'; await save('settings', SET); }
 /* ---------- Dateien (Belege) ---------- */
 async function storeFile(file){
   let blob = file, name = file.name || 'Beleg', type = file.type || '';
+  const h0 = await dateiHash(await file.arrayBuffer());
   if(/^image\//.test(type) && !/svg/.test(type)){ try { blob = await shrinkImage(file); type = 'image/jpeg'; name = name.replace(/\.[^.]+$/,'') + '.jpg'; } catch(_){ blob = file; } }
   const data = await blob.arrayBuffer();
   const rec = { id: uid(), name, type: type || 'application/octet-stream', size: data.byteLength, data, createdAt: nowIso() };
   await store.putFile(rec);
-  return { fileId: rec.id, name: rec.name, type: rec.type, size: rec.size };
+  return { fileId: rec.id, name: rec.name, type: rec.type, size: rec.size, h0, h: blob === file ? h0 : await dateiHash(data) };
 }
 function shrinkImage(file, max = 2400, q = 0.82){
   return new Promise((res, rej) => {
@@ -727,7 +728,7 @@ VIEWS.uebersicht = () => {
     [D.eingang.length, 'Belege im Eingang zu prüfen', 'belege', ''],
     [ohneBer, 'Umsätze ohne Bereich', 'bank', 'ohneBereich'], [ohneBeleg, 'Umsätze ohne Beleg', 'bank', 'ohneBeleg'],
     [steuer, 'Umsätze im wirtsch. GB ohne passenden Steuersatz', 'bank', 'steuer'], [belegeOffen, 'Belege noch keinem Umsatz zugeordnet', 'belege', 'offen'],
-    [staende, 'Festkassen (Stände) noch nicht abgerechnet', 'feste', '']
+    [staende, 'Festkassen (Stände) noch nicht abgerechnet', 'feste', ''], [fgOffen().length, 'Festgeld: Gruppenführer noch nicht abgerechnet', 'feste', 'festgeld']
   ].filter(t => t[0]);
   return `<div class="top"><div><div class="lbl">${esc(SET.verein)} · Geschäftsjahr ${y}</div><h1>Übersicht</h1></div>
     <div class="acts"><button class="btn pri" data-a="belegeHochladen">${ic('cam')} Belege hochladen</button><button class="btn" data-a="csvImport">${ic('up')} CSV importieren</button></div></div>
@@ -740,7 +741,7 @@ VIEWS.uebersicht = () => {
   <div class="sec">Schnellzugriff</div>
   <div class="chips"><button class="chip" data-a="kasseNeu" data-r="E">+ Kasseneinnahme</button><button class="chip" data-a="kasseNeu" data-r="A">− Kassenausgabe</button><button class="chip" data-a="festNeu">+ Neues Fest</button><button class="chip" data-a="go" data-v="berichte">Bericht für die JHV</button><button class="chip" data-a="go" data-v="pruefung">Kassenprüfung</button></div>`;
 };
-A.todo = el => { if(el.dataset.v === 'bank'){ S.bankFilter = el.dataset.f2; S.bankKonto = 'alle'; } if(el.dataset.v === 'belege'){ S.archivTab = 'belege'; S.archivFilter = 'offen'; } go(el.dataset.v); };
+A.todo = el => { if(el.dataset.v === 'feste'){ S.festId = null; S.festeTab = el.dataset.f2 === 'festgeld' ? 'festgeld' : 'feste'; } if(el.dataset.v === 'bank'){ S.bankFilter = el.dataset.f2; S.bankKonto = 'alle'; } if(el.dataset.v === 'belege'){ S.archivTab = 'belege'; S.archivFilter = 'offen'; } go(el.dataset.v); };
 
 /* =====================================================================
    Beleg erfassen (Foto / PDF) – auch für Kasse und zum Zuordnen
@@ -770,7 +771,6 @@ function belegFormRender(){
   if(F.pos.length === 1 && !isNaN(betrag)) F.pos[0].brutto = fmt(betrag);
   const ps = posSum(); const passt = !isNaN(betrag) && Math.abs(ps - betrag) < 0.01;
   const ziel = byId('buchungen', F.zielId);
-  const kandidaten = F.zahlweg === 'bank' ? bankKandidaten() : [];
   return { title: F.mode === 'neu' ? (F.zahlweg === 'kasse' ? (F.richtung === 'E' ? 'Kasseneinnahme' : 'Kassenausgabe') : 'Neuer Beleg') : 'Beleg',
   body: `<div class="stack">
     <div class="card"><div class="row jb wrap"><h3>Beleg-Datei</h3><div class="row"><button class="btn sm" data-a="bfAdd" data-k="cam">${ic('cam',18)} Foto</button><button class="btn sm" data-a="bfAdd" data-k="file">${ic('up',18)} PDF / Datei</button></div></div>
@@ -778,7 +778,7 @@ function belegFormRender(){
       ${kiStatusHtml()}
     </div>
     <div class="card"><div class="fields">
-      <label class="field"><span>Datum</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label>
+      <label class="field"><span>Datum</span><input type="date" data-f="datum" data-live="firmahinweis" value="${esc(F.datum)}"></label>
       <label class="field"><span>Betrag brutto (€)</span><input inputmode="decimal" data-f="betrag" data-live="pos" value="${esc(F.betrag)}" placeholder="0,00"></label>
       <label class="field"><span>Lieferant / Zahler</span><input data-f="partner" list="firmenliste" data-live="firmahinweis" value="${esc(F.partner)}"><datalist id="firmenliste">${nameSort(D.firmen).map(f => `<option value="${esc(f.name)}">`).join('')}</datalist></label>
       <label class="field"><span>Buchungstext</span><input data-f="text" value="${esc(F.text)}"></label>
@@ -802,9 +802,11 @@ function belegFormRender(){
     <div class="card"><h3 style="margin-bottom:8px">Bezahlt über</h3>
       ${F.zielFixed ? '' : `<div id="vorschlaege" style="margin-bottom:10px">${vorschlaegeImForm()}</div>`}
       ${F.zahlweg === 'ziel' && ziel ? `<div class="note ok">Wird diesem Umsatz zugeordnet: <b>${dDE(ziel.datum)} · ${esc(ziel.partner || ziel.text)} · ${sgn(ziel.betrag)} €</b> (${esc(kontoName(ziel.konto))})${F.zielFixed ? '' : ' <button class="btn sm" data-a="bfZielWeg">Aufheben</button>'}</div>` : `
-      <div class="seg"><button class="${F.zahlweg==='bank'?'on':''}" data-a="bfSet" data-k="zahlweg" data-v="bank">Bank</button><button class="${F.zahlweg==='kasse'?'on':''}" data-a="bfSet" data-k="zahlweg" data-v="kasse">Barkasse</button><button class="${F.zahlweg==='offen'?'on':''}" data-a="bfSet" data-k="zahlweg" data-v="offen">Später zuordnen</button></div>
+      <div class="seg"><button class="${F.zahlweg==='bank'?'on':''}" data-a="bfSet" data-k="zahlweg" data-v="bank">Umsatz wählen</button><button class="${F.zahlweg==='kasse'?'on':''}" data-a="bfSet" data-k="zahlweg" data-v="kasse">Barkasse</button><button class="${F.zahlweg==='offen'?'on':''}" data-a="bfSet" data-k="zahlweg" data-v="offen">Später zuordnen</button></div>
       ${F.zahlweg === 'kasse' ? `<label class="field" style="margin-top:10px"><span>Kasse</span><select data-f="kasse">${kassen().map(k => opt(k.id, k.name, F.kasse)).join('')}</select></label><p class="xs mut">Es wird sofort eine Kassenbuchung angelegt.</p>` : ''}
-      ${F.zahlweg === 'bank' ? (kandidaten.length ? `<p class="small mut" style="margin:10px 0 6px">Passenden Bankumsatz wählen (beste Treffer oben):</p><div class="list" style="border:1px solid var(--line)">${kandidaten.slice(0,8).map(b => `<label class="li" style="cursor:pointer"><input type="radio" name="bk" data-a="bfBank" data-id="${b.id}" ${F.bankId===b.id?'checked':''}><div class="main"><div class="t1">${esc(b.partner || b.text)}</div><div class="t2">${dDE(b.datum)} · ${esc(b.text||'')}</div></div><div class="amt">${sgn(b.betrag)} €</div></label>`).join('')}</div><p class="xs mut">Noch nicht importiert? Dann „Später zuordnen“ – nach dem CSV-Import schlägt die App den Beleg vor.</p>` : `<p class="small mut">Kein offener Bankumsatz gefunden. Wähle „Später zuordnen“ – nach dem nächsten CSV-Import wird der Beleg vorgeschlagen.</p>`) : ''}`}
+      ${F.zahlweg === 'bank' ? `<div style="margin-top:10px"><input type="search" data-f="umsSuche" data-live="umsListe" placeholder="Umsatz suchen: Name, Verwendungszweck, Betrag, Datum" value="${esc(F.umsSuche || '')}">
+        <label class="row small" style="margin:8px 0;gap:8px"><input type="checkbox" data-a="bfUmsAlle" ${F.umsAlle ? 'checked' : ''}> auch Umsätze zeigen, die schon einen Beleg haben</label>
+        <div id="umsliste">${umsListeHtml()}</div></div>` : ''}`}
     </div></div>`,
   foot: `<button class="btn" data-a="closeModal">Abbrechen</button><button class="btn pri" data-a="bfSave">${F.zahlweg==='kasse' ? 'Buchen & ablegen' : 'Speichern & ablegen'}</button>` };
 }
@@ -814,25 +816,48 @@ function vorschlaegeImForm(){
   if(F.zahlweg === 'ziel' && F.zielId && !L.some(x => x.b.id === F.zielId)) return '';
   return L.length ? vorschlagHtml(L, F.zahlweg === 'ziel' ? F.zielId : null) : (parseNum(F.betrag) > 0 ? '<p class="xs mut" style="margin:0">Kein Bank- oder Kassenumsatz ohne Beleg mit genau diesem Betrag gefunden.</p>' : '');
 }
-function firmaFormHinweis(){ if(F.ki) return firmaKiHinweis({ ...F.ki, richtung:F.richtung }, F.partner); const f = firmaZuName(F.partner); return f ? `<p class="xs mut" style="margin:8px 0 0">Gehört zur Firma <b>${esc(f.name)}</b>.</p>` : ''; }
+function firmaFormHinweis(){ return doppeltHinweis(belegAehnlich({ partner:F.partner, betrag:parseNum(F.betrag), datum:F.datum, rgNr:F.ki?.nummer, richtung:F.richtung }, F.id)) + firmaHinweisNur(); }
+function firmaHinweisNur(){ if(F.ki) return firmaKiHinweis({ ...F.ki, richtung:F.richtung }, F.partner); const f = firmaZuName(F.partner); return f ? `<p class="xs mut" style="margin:8px 0 0">Gehört zur Firma <b>${esc(f.name)}</b>.</p>` : ''; }
 LIVE.firmahinweis = () => { const el = document.getElementById('firmahinweis'); if(el) el.innerHTML = firmaFormHinweis(); };
 LIVE.pos = () => {
   const betrag = parseNum(F.betrag);
   const v = document.getElementById('vorschlaege'); if(v && F.zahlweg !== 'ziel') v.innerHTML = vorschlaegeImForm();
   if(F.pos.length === 1){ F.pos[0].brutto = isNaN(betrag) ? '' : fmt(betrag); const i = document.querySelector('[data-f="pos.0.brutto"]'); if(i) i.value = F.pos[0].brutto; }
+  LIVE.firmahinweis();
   const el = document.getElementById('possum'); if(el){ const ps = posSum(); el.innerHTML = posSumHtml(ps, betrag, !isNaN(betrag) && Math.abs(ps - betrag) < 0.01); }
 };
+/* Umsätze für die manuelle Zuordnung: alle Konten, mit allen Angaben, beste Treffer oben */
 function bankKandidaten(){
-  const betrag = parseNum(F.betrag), sign = F.richtung === 'E' ? 1 : -1;
-  return D.buchungen.filter(b => byId('konten', b.konto)?.typ === 'bank' && !(b.belegIds?.length) && !b.keinBeleg && !b.storniertDurch && (b.betrag * sign) > 0)
-    .map(b => { let s = 0; if(!isNaN(betrag) && Math.abs(Math.abs(b.betrag) - betrag) < 0.01) s += 100; const dd = Math.abs((new Date(b.datum) - new Date(F.datum)) / 864e5); s += Math.max(0, 30 - dd); if(F.partner && (b.partner||'').toLowerCase().includes(F.partner.toLowerCase().slice(0,6))) s += 20; return { b, s }; })
-    .sort((a,b) => b.s - a.s).map(x => x.b);
+  const betrag = parseNum(F.betrag), sign = F.richtung === 'E' ? 1 : -1, q = (F.umsSuche || '').toLowerCase().trim();
+  return D.buchungen.filter(b => !b.storniertDurch && !b.stornoVon && (b.betrag * sign) > 0 && (F.umsAlle || (!(b.belegIds?.length) && !b.keinBeleg)) && bereichOf(b) !== 'neutral')
+    .filter(b => !q || [b.partner, b.text, b.bankText, fmt(Math.abs(b.betrag)), dDE(b.datum), b.unr, kontoName(b.konto)].join(' ').toLowerCase().includes(q.replace(/^[-−]/, '')))
+    .map(b => { const diff = isNaN(betrag) ? null : r2(Math.abs(b.betrag) - betrag), tage = F.datum ? Math.round(Math.abs(new Date(b.datum) - new Date(F.datum)) / 864e5) : null, name = !!(F.partner && nameGleich(F.partner, b.partner || ''));
+      let s = 0; if(diff !== null){ if(Math.abs(diff) < 0.01) s += 100; else if(Math.abs(diff) <= Math.max(1, betrag * .05)) s += 40; }
+      if(tage !== null) s += Math.max(0, 30 - tage); if(name) s += 30; return { b, s, diff, tage, name }; })
+    .sort((a, b) => b.s - a.s || b.b.datum.localeCompare(a.b.datum));
 }
+function umsZeile({ b, diff, tage, name }, aktion){
+  const bel = (b.belegIds || []).map(id => byId('belege', id)?.nr).filter(Boolean), zweck = b.bankText && b.bankText !== b.text ? b.bankText : b.text;
+  return `<div class="li" style="cursor:default;align-items:flex-start"><div class="main"><div class="t1">${esc(b.partner || '(ohne Name)')}</div>
+    <div class="t2">${dDE(b.datum)} · ${esc(kontoName(b.konto))}${b.unr ? ' · ' + esc(b.unr) : ''}</div>
+    ${zweck ? `<div class="small" style="margin-top:3px;white-space:normal;overflow-wrap:anywhere">${esc(zweck)}</div>` : ''}
+    <div class="t3">${diff === null ? '' : Math.abs(diff) < 0.01 ? '<span class="tag t-ok">Betrag passt</span>' : `<span class="tag t-warn">${diff > 0 ? fmt(diff) + ' € mehr' : fmt(-diff) + ' € weniger'} als Beleg</span>`}${tage === null ? '' : tage <= 3 ? '<span class="tag t-ok">Datum passt</span>' : `<span class="tag t-gray">${tage} Tage Abstand</span>`}${name ? '<span class="tag t-ok">Name passt</span>' : ''}${bereichOf(b) ? berTag(bereichOf(b)) : ''}${katOf(b) ? `<span class="tag t-gray">${esc(katOf(b).name)}</span>` : ''}${b.festId ? `<span class="tag t-info">${esc(byId('feste', b.festId)?.kuerzel || '')}</span>` : ''}${bel.length ? `<span class="tag t-warn">hat schon Beleg ${esc(bel.join(', '))}</span>` : ''}</div></div>
+    <div class="amt">${sgn(b.betrag)} €</div>${aktion}</div>`;
+}
+function umsListeHtml(){
+  const L = bankKandidaten(), n = F.umsMehr ? 60 : 8;
+  if(!L.length) return `<p class="small mut">${F.umsSuche ? 'Nichts gefunden.' : 'Kein offener Umsatz in dieser Richtung.'} Noch nicht importiert? Dann „Später zuordnen“ – nach dem CSV-Import schlägt die App den Beleg vor.</p>`;
+  return `<div class="list" style="border:1px solid var(--line)">${L.slice(0, n).map(x => umsZeile(x, F.bankId === x.b.id ? `<button class="btn sm ok" data-a="bfBank" data-id="">✓ gewählt</button>` : `<button class="btn sm pri" data-a="bfBank" data-id="${x.b.id}">Wählen</button>`)).join('')}</div>
+    ${L.length > n ? `<button class="btn sm ghost" style="margin-top:6px" data-a="bfUmsMehr">${L.length - n} weitere zeigen</button>` : ''}`;
+}
+LIVE.umsListe = () => { const el = document.getElementById('umsliste'); if(el) el.innerHTML = umsListeHtml(); };
+A.bfUmsAlle = el => { F.umsAlle = el.checked; LIVE.umsListe(); };
+A.bfUmsMehr = () => { F.umsMehr = true; LIVE.umsListe(); };
 A.bfAdd = async el => {
   const files = await pickFiles(el.dataset.k === 'cam' ? 'image/*' : 'application/pdf,image/*', true);
-  for(const f of files){ try { F.files.push(await storeFile(f)); } catch(e){ alert('Datei konnte nicht gespeichert werden: ' + e.message); } }
+  const refs = await dateienFuerFormular(files); F.files.push(...refs);
   drawModal();
-  if(files.length && kiKey() && F.kiStatus !== 'liest') kiLesen();
+  if(refs.length && kiKey() && F.kiStatus !== 'liest') kiLesen();
 };
 A.bfDel = async el => { const x = F.files.splice(+el.dataset.i, 1)[0]; if(x && F.mode === 'neu') try { await store.delFile(x.fileId); } catch(_){} drawModal(); };
 A.bfSet = el => { F[el.dataset.k] = el.dataset.v; if(el.dataset.k === 'zahlweg' && !F.zielFixed) F.zielId = ''; if(el.dataset.k === 'bereich') F.kiZuordnung = false; if(el.dataset.k === 'bereich'){ const k = byId('kategorien', F.kategorie); if(k && k.bereich !== F.bereich) F.kategorie = ''; const f = byId('feste', F.festId); if(f && festBereich(f) !== F.bereich) F.festId = ''; } drawModal(); };
@@ -841,19 +866,21 @@ A.bfFest = el => { F.festId = el.value; const f = byId('feste', F.festId); if(f)
 A.bfPos = () => { const b = parseNum(F.betrag); if(F.pos.length === 1) F.pos[0].brutto = ''; F.pos.push({ satz: F.pos.some(p => p.satz === 7) ? 19 : 7, brutto:'' }); if(F.pos.length === 2 && !isNaN(b)) F.pos[0].brutto = ''; drawModal(); };
 A.bfPosDel = el => { F.pos.splice(+el.dataset.i, 1); drawModal(); };
 A.bfSatz = el => { F.pos[+el.dataset.i].satz = +el.value; };
-A.bfBank = el => { F.bankId = el.dataset.id; };
+A.bfBank = el => { F.bankId = el.dataset.id || null; LIVE.umsListe(); };
 A.bfSave = async () => {
   const betrag = r2(parseNum(F.betrag));
   if(!F.datum) return alert('Bitte ein Datum eingeben.');
   if(isNaN(betrag) || betrag <= 0) return alert('Bitte den Betrag (brutto, positiv) eingeben.');
   if(F.zahlweg !== 'offen' && !F.bereich) return alert('Bitte einen Bereich wählen.');
-  if(F.zahlweg === 'bank' && !F.bankId) return alert('Bitte einen Bankumsatz wählen oder „Später zuordnen“.');
+  if(F.zahlweg === 'bank' && !F.bankId) return alert('Bitte einen Umsatz wählen oder „Später zuordnen“.');
   if(F.zahlweg === 'kasse' && !F.kasse) return alert('Bitte eine Kasse wählen (Einstellungen → Konten).');
   const wgb = F.bereich === 'wgb' && !(byId('kategorien', F.kategorie)?.ohneUst);
   let steuer = [];
   if(wgb){ steuer = F.pos.map(p => ({ satz:+p.satz, brutto: r2(parseNum(p.brutto)) })).filter(p => p.brutto > 0); if(Math.abs(r2(steuer.reduce((a,p) => a + p.brutto, 0)) - betrag) > 0.009) return alert('Die Steuerpositionen ergeben nicht den Belegbetrag.'); }
+  const dp = belegAehnlich({ partner:F.partner, betrag, datum:F.datum, rgNr:F.ki?.nummer, richtung:F.richtung });
+  if(dp && !confirm(`Beleg ${dp.nr} (${dp.partner || ''}, ${eur(dp.betrag)}, ${dDE(dp.datum)}) sieht gleich aus.\n\nTrotzdem als neuen Beleg speichern?`)) return;
   const firma = F.ki ? await firmaAusKi({ ...F.ki, richtung:F.richtung }, F.partner) : firmaZuName(F.partner);
-  const beleg = await save('belege', { nr: await nextBelegNr(F.datum), datum:F.datum, partner:F.partner.trim(), betrag, richtung:F.richtung, text:F.text.trim(), dateien:F.files, eigenbeleg: !F.files.length, kiGelesen: !!F.ki, ...(firma ? { firmaId:firma.id } : {}) }, F.ki ? 'Beleg erfasst (KI)' : 'Beleg erfasst');
+  const beleg = await save('belege', { nr: await nextBelegNr(F.datum), datum:F.datum, partner:F.partner.trim(), betrag, richtung:F.richtung, text:F.text.trim(), ...(F.ki?.nummer ? { rgNr:F.ki.nummer } : {}), dateien:F.files, eigenbeleg: !F.files.length, kiGelesen: !!F.ki, ...(firma ? { firmaId:firma.id } : {}) }, F.ki ? 'Beleg erfasst (KI)' : 'Beleg erfasst');
   const klass = b => { b.bereich = F.bereich || null; b.kategorie = F.kategorie || null; b.festId = F.festId || null; b.steuer = steuer; b.belegIds = [...(b.belegIds||[]), beleg.id]; if(firma && !b.firmaId && !firmaZuName(b.partner || F.partner)) b.firmaId = firma.id; return b; };
   if(F.zahlweg === 'kasse'){
     await save('buchungen', klass({ konto:F.kasse, datum:F.datum, betrag: F.richtung === 'E' ? betrag : -betrag, richtung:F.richtung, partner:F.partner.trim(), text:F.text.trim() || (F.richtung === 'E' ? 'Einnahme' : 'Ausgabe'), quelle:'kasse', festgeschrieben:true }), 'Kassenbuchung angelegt');
@@ -879,7 +906,8 @@ function buchungRender(){
   const b = byId('buchungen', F.id), k = byId('konten', b.konto);
   const wgb = F.bereich === 'wgb' && !(byId('kategorien', F.kategorie)?.ohneUst);
   const belege = (b.belegIds || []).map(id => byId('belege', id)).filter(Boolean);
-  const freie = D.belege.filter(x => !D.buchungen.some(o => o.belegIds?.includes(x.id))).sort((a,c) => Math.abs(a.betrag - Math.abs(b.betrag)) - Math.abs(c.betrag - Math.abs(b.betrag)));
+  const naehe = x => Math.min(Math.abs(x.betrag - Math.abs(b.betrag)), 1000) * 3 + Math.min(Math.abs(new Date(x.datum) - new Date(b.datum)) / 864e5, 60) - (nameGleich(x.partner || '', b.partner || '') ? 30 : 0);
+  const freie = D.belege.filter(x => !D.buchungen.some(o => o.belegIds?.includes(x.id))).sort((a,c) => naehe(a) - naehe(c));
   const ps = posSum(), betrag = Math.abs(b.betrag), passt = Math.abs(ps - betrag) < 0.01;
   const gesperrt = b.storniertDurch || b.stornoVon;
   return { title: 'Umsatz' + (b.unr ? ' ' + esc(b.unr) : ''), body: `<div class="stack">
@@ -896,7 +924,10 @@ function buchungRender(){
       <div id="possum" class="small" style="margin-top:8px">${posSumHtml(ps, betrag, passt)}</div></div>` : ''}`}
     <div class="card"><div class="row jb wrap"><h3>Belege</h3>${gesperrt ? '' : `<button class="btn sm pri" data-a="bzBelegNeu">${ic('cam',18)} Beleg erfassen</button>`}</div>
       ${belege.length ? `<div class="list" style="margin-top:8px;border:1px solid var(--line)">${belege.map(x => `<div class="li" data-a="beleg" data-id="${x.id}">${thumb(x.dateien?.[0], x.dateien)}<div class="main"><div class="t1">${esc(x.nr)} · ${esc(x.partner || x.text || 'Beleg')}</div><div class="t2">${dDE(x.datum)} · ${eur(x.betrag)}${x.eigenbeleg ? ' · Eigenbeleg' : ''}</div></div>${gesperrt ? '' : `<button class="btn sm" data-a="bzLoesen" data-bid="${x.id}">Lösen</button>`}</div>`).join('')}</div>` : '<p class="small mut">Noch kein Beleg zugeordnet.</p>'}
-      ${!gesperrt && freie.length ? `<label class="field" style="margin-top:10px"><span>Vorhandenen Beleg zuordnen</span><select data-a="bzVerkn"><option value="">– Beleg wählen –</option>${freie.slice(0,40).map(x => opt(x.id, x.nr + ' · ' + dKurz(x.datum) + ' · ' + (x.partner || x.text || '') + ' · ' + fmt(x.betrag) + ' €')).join('')}</select></label>` : ''}
+      ${!gesperrt && freie.length ? `<details style="margin-top:12px" ${belege.length ? '' : 'open'}><summary class="small" style="cursor:pointer"><b>Vorhandenen Beleg zuordnen</b> · ${freie.length} ohne Umsatz, ähnlichste oben</summary>
+        <div class="list" style="margin-top:8px;border:1px solid var(--line)">${freie.slice(0, F.belMehr ? 60 : 6).map(x => { const d = r2(x.betrag - Math.abs(b.betrag)), t = Math.round(Math.abs(new Date(x.datum) - new Date(b.datum)) / 864e5);
+          return `<div class="li" style="cursor:default;align-items:flex-start">${thumb(x.dateien?.[0], x.dateien)}<div class="main"><div class="t1">${esc(x.partner || '(ohne Name)')}</div><div class="t2">${esc(x.nr)} · ${dDE(x.datum)}</div>${x.text ? `<div class="small" style="margin-top:3px;white-space:normal">${esc(x.text)}</div>` : ''}<div class="t3">${Math.abs(d) < 0.01 ? '<span class="tag t-ok">Betrag passt</span>' : `<span class="tag t-warn">${d > 0 ? fmt(d) + ' € mehr' : fmt(-d) + ' € weniger'}</span>`}${t <= 3 ? '<span class="tag t-ok">Datum passt</span>' : `<span class="tag t-gray">${t} Tage Abstand</span>`}${nameGleich(x.partner || '', b.partner || '') ? '<span class="tag t-ok">Name passt</span>' : ''}</div></div><div class="amt">${eur(x.betrag)}</div><button class="btn sm pri" data-a="bzVerknId" data-id="${x.id}">Zuordnen</button></div>`; }).join('')}</div>
+        ${freie.length > (F.belMehr ? 60 : 6) ? `<button class="btn sm ghost" style="margin-top:6px" data-a="bzBelMehr">Weitere zeigen</button>` : ''}</details>` : ''}
       ${gesperrt ? '' : `<label class="row small" style="margin-top:12px;color:var(--ink)"><input type="checkbox" data-f="keinBeleg" ${F.keinBeleg?'checked':''}> Kein Beleg nötig (z. B. Mitgliedsbeitrag, Bankgebühr, Geldtransit)</label>
       <label class="field" style="margin-top:8px"><span>Notiz</span><input data-f="notiz" value="${esc(F.notiz)}"></label>`}
     </div>
@@ -919,6 +950,8 @@ async function bzApply(silent){
 }
 A.bzSave = async () => { if(await bzApply()){ await closeModal(true); toast('Gespeichert'); rerender(); } };
 A.bzBelegNeu = async () => { if(!(await bzApply(true))) return; const id = F.id; await closeModal(true); openBelegForm(neuesBelegForm({ zielId:id, datum: byId('buchungen', id).datum })); };
+A.bzBelMehr = () => { F.belMehr = true; drawModal(); };
+A.bzVerknId = el => A.bzVerkn({ value: el.dataset.id });
 A.bzVerkn = async el => { if(!el.value) return; await bzApply(true); const b = byId('buchungen', F.id); b.belegIds = [...(b.belegIds||[]), el.value]; await save('buchungen', b, 'Beleg ' + byId('belege', el.value)?.nr + ' zugeordnet'); drawModal(); rerenderBehind(); };
 A.bzLoesen = async el => { if(!confirm('Beleg von diesem Umsatz lösen? Der Beleg bleibt im Archiv.')) return; const b = byId('buchungen', F.id); b.belegIds = (b.belegIds||[]).filter(x => x !== el.dataset.bid); await save('buchungen', b, 'Beleg ' + byId('belege', el.dataset.bid)?.nr + ' gelöst'); drawModal(); rerenderBehind(); };
 A.bzStorno = async () => {
@@ -968,7 +1001,7 @@ async function belegViewerFill(){
 A.blIdx = el => { F.idx = +el.dataset.i; drawModal(); };
 A.blEdit = () => { F.edit = !F.edit; drawModal(); };
 A.blSave = async () => { const x = byId('belege', F.id); const n = r2(parseNum(F.betrag)); if(isNaN(n) || n <= 0) return alert('Betrag prüfen.'); x.datum = F.datum; x.betrag = n; x.partner = F.partner; x.text = F.text; await save('belege', x, 'Beleg korrigiert'); F.edit = false; drawModal(); rerenderBehind(); };
-A.blAdd = async () => { const files = await pickFiles('application/pdf,image/*', true); const x = byId('belege', F.id); for(const f of files) x.dateien.push(await storeFile(f)); x.eigenbeleg = !x.dateien.length; await save('belege', x, 'Datei zum Beleg hinzugefügt'); drawModal(); };
+A.blAdd = async () => { const files = await pickFiles('application/pdf,image/*', true); const x = byId('belege', F.id); x.dateien.push(...await dateienFuerFormular(files)); x.eigenbeleg = !x.dateien.length; await save('belege', x, 'Datei zum Beleg hinzugefügt'); drawModal(); };
 A.blZu = async el => { if(!el.value) return; const b = byId('buchungen', el.value), x = byId('belege', F.id); b.belegIds = [...(b.belegIds||[]), x.id]; await save('buchungen', b, 'Beleg ' + x.nr + ' zugeordnet'); const id = b.id; await closeModal(true); rerender(); openBuchung(id); };
 A.blDel = async () => { const x = byId('belege', F.id); if(!confirm('Beleg ' + x.nr + ' endgültig löschen? Nur sinnvoll bei Fehlerfassung.')) return; for(const d of x.dateien || []) try { await store.delFile(d.fileId); } catch(_){} await remove('belege', x.id, 'Beleg ' + x.nr + ' gelöscht'); await closeModal(true); rerender(); };
 
@@ -1009,6 +1042,15 @@ A.arBer = el => { S.archivBereich = el.dataset.v; rerender(); };
 /* =====================================================================
    Bank
    ===================================================================== */
+/* Sortierung für Umsatzlisten (pro Liste gemerkt). Betrag = Höhe ohne Vorzeichen */
+const SORTIER = [['datum-ab','Datum: neueste zuerst'],['datum-auf','Datum: älteste zuerst'],['betrag-ab','Betrag: größter zuerst'],['betrag-auf','Betrag: kleinster zuerst']];
+function sortWahl(key){ let v; try { v = localStorage.getItem('vk_sort_' + key); } catch(_){} return SORTIER.some(s => s[0] === v) ? v : 'datum-ab'; }
+function sortiere(L, art, get = b => b){
+  const [feld, dir] = art.split('-'), m = dir === 'auf' ? 1 : -1, zeit = b => (b.datum || '') + (b.createdAt || '');
+  return L.sort((x, y) => { const a = get(x), b = get(y); return m * (feld === 'betrag' ? (Math.abs(a.betrag) - Math.abs(b.betrag)) || zeit(a).localeCompare(zeit(b)) : zeit(a).localeCompare(zeit(b))); });
+}
+const sortSelect = key => `<select style="max-width:230px" aria-label="Sortierung" data-a="sortSetzen" data-k="${key}">${SORTIER.map(([v, l]) => opt(v, l, sortWahl(key))).join('')}</select>`;
+A.sortSetzen = el => { try { localStorage.setItem('vk_sort_' + el.dataset.k, el.value); } catch(_){} rerender(); };
 VIEWS.bank = () => {
   const y = jahr(); const konten = bankKonten();
   if(!S.bankKonto) S.bankKonto = konten[0]?.id || 'alle';
@@ -1020,12 +1062,12 @@ VIEWS.bank = () => {
   const counts = Object.fromEntries(Object.entries(flt).map(([k,fn]) => [k, list.filter(fn).length]));
   let shown = list.filter(flt[f] || flt['']);
   if(q) shown = shown.filter(b => [b.partner, b.text, fmt(Math.abs(b.betrag)), b.unr].join(' ').toLowerCase().includes(q));
-  shown.sort((a,b) => (b.datum + b.createdAt).localeCompare(a.datum + a.createdAt));
+  sortiere(shown, sortWahl('bank'));
   return `<div class="top"><div><div class="lbl">Bankumsätze ${y}</div><h1>${kont ? esc(kont.name) : 'Alle Konten'}</h1>${kont ? `<div class="small mut">Saldo laut App: <b>${eur(kontoSaldo(kont))}</b> – bitte mit dem Kontoauszug vergleichen</div>` : ''}</div>
     <div class="acts"><button class="btn dark" data-a="csvImport">${ic('up')} CSV importieren</button><button class="btn" data-a="bankManuell">+ Umsatz manuell</button></div></div>
     <div class="row wrap" style="margin-bottom:10px">${konten.length > 1 || S.bankKonto === 'alle' ? `<select style="max-width:240px" data-a="bankKonto">${opt('alle','Alle Konten (inkl. Kasse)', S.bankKonto)}${konten.map(k => opt(k.id, k.name, S.bankKonto)).join('')}</select>` : ''}
     <div class="chips">${[['offen','Offen'],['auto','Automatisch erkannt'],['ohneBeleg','Ohne Beleg'],['ohneBereich','Ohne Bereich'],['steuer','Steuer prüfen'],['','Alle']].map(([k,l]) => `<button class="chip ${f===k?'on':''}" data-a="bankF" data-v="${k}">${l} ${counts[k]}</button>`).join('')}</div>
-    <input class="f1" style="max-width:340px" type="search" id="bkSuche" placeholder="Suche" value="${esc(S.bankSuche)}"></div>
+    <input class="f1" style="max-width:340px" type="search" id="bkSuche" placeholder="Suche" value="${esc(S.bankSuche)}">${sortSelect('bank')}</div>
     ${shown.length ? `<div class="list">${shown.slice(0,500).map(b => buchLi(b, vorschlagTag(b))).join('')}</div>` : `<div class="card empty">${list.length ? 'Nichts offen – alles zugeordnet.' : 'Noch keine Umsätze. Lade eine CSV-Datei aus dem Onlinebanking hoch.'}</div>`}`;
 };
 VIEWS.bank.after = () => { const i = document.getElementById('bkSuche'); if(i) i.oninput = () => { S.bankSuche = i.value; clearTimeout(i._t); i._t = setTimeout(() => { rerender(); const j = document.getElementById('bkSuche'); j.focus(); j.setSelectionRange(j.value.length, j.value.length); }, 300); }; };
@@ -1115,16 +1157,23 @@ function csvParsed(){
 function importHash(k, x){ return [k, x.datum, x.betrag.toFixed(2), x.partner.toLowerCase(), x.text.toLowerCase()].join('|'); }
 function csvRender(){
   const { h, out, bad } = csvParsed();
-  const seen = {}; let neu = 0, dup = 0;
+  const seen = {}; let neu = 0, dup = 0, vdup = 0;
   const existing = new Set(D.buchungen.filter(b => b.konto === F.konto && b.importHash).map(b => b.importHash));
   const offen = D.buchungen.filter(b => b.konto === F.konto && !b.importHash && !b.stornoVon); const vergeben = new Set(); let abgl = 0;
+  for(const x of out){ const base = importHash(F.konto, x); seen[base] = (seen[base] || 0) + 1; x.hash = base + '#' + seen[base]; x.match = null; x.vdup = null; x.dup = existing.has(x.hash); }
+  /* früher importierte Umsätze, deren Prüfsumme nicht exakt passt (z. B. anderes CSV-Format oder anders gekürzter Verwendungszweck):
+     gleiches Datum, gleicher Betrag, Name passt → vermutlich doppelt */
+  const getroffen = new Set(out.filter(x => x.dup).map(x => x.hash));
+  const frueher = D.buchungen.filter(b => b.konto === F.konto && b.importHash && !getroffen.has(b.importHash) && !b.stornoVon); const fVergeben = new Set();
   for(const x of out){
-    const base = importHash(F.konto, x); seen[base] = (seen[base] || 0) + 1; x.hash = base + '#' + seen[base]; x.match = null;
-    if(existing.has(x.hash)) { x.dup = true; dup++; continue; }
+    if(x.dup){ dup++; continue; }
+    const v = frueher.find(b => !fVergeben.has(b.id) && b.datum === x.datum && Math.abs(b.betrag - x.betrag) < 0.005 && (!x.partner || !(b.bankName || b.partner) || nameGleich(x.partner, b.bankName || b.partner)));
+    if(v){ fVergeben.add(v.id); x.vdup = v.id; vdup++; if(!F.vdupImport){ x.dup = true; continue; } }
     const m = offen.filter(b => !vergeben.has(b.id) && Math.abs(b.betrag - x.betrag) < 0.005 && Math.abs(new Date(b.datum) - new Date(x.datum)) <= 4 * 864e5)
       .sort((a, b) => Math.abs(new Date(a.datum) - new Date(x.datum)) - Math.abs(new Date(b.datum) - new Date(x.datum)) || (nameGleich(b.partner, x.partner) - nameGleich(a.partner, x.partner)))[0];
     if(m){ vergeben.add(m.id); x.match = m.id; x.dup = true; abgl++; } else neu++;
   }
+  F.vdup = vdup;
   F.abgl = abgl;
   F.preview = out;
   const sel = (k, label, optional) => `<label class="field"><span>${label}</span><select data-a="csvMap" data-k="${k}">${optional ? opt(-1, '– nicht vorhanden –', F.map[k]) : ''}${h.map((c,i) => opt(i, c || ('Spalte ' + (i+1)), F.map[k])).join('')}</select></label>`;
@@ -1136,12 +1185,14 @@ function csvRender(){
       ${sel('datum','Buchungsdatum')}${sel('betrag','Betrag (mit Vorzeichen)', true)}${F.map.betrag < 0 ? sel('soll','Soll / Belastung', true) + sel('haben','Haben / Gutschrift', true) : ''}${sel('name','Name / Auftraggeber', true)}${sel('zweck','Verwendungszweck', true)}
     </div></div>
     <div class="note ${neu || F.abgl ? 'info' : 'warn'}"><b>${neu} neue Umsätze</b> · ${dup} bereits importiert (werden übersprungen)${F.abgl ? ` · <b>${F.abgl} schon vorhanden</b> (z. B. aus Excel) – werden nur abgeglichen` : ''}${bad.length ? ' · ' + bad.length + ' Zeilen ohne Datum/Betrag ignoriert' : ''}. Fest-Kürzel im Verwendungszweck und deine Regeln werden automatisch angewendet.</div>
+    ${vdup ? `<div class="note warn"><b>${vdup} vermutlich doppelt:</b> Gleiches Datum, gleicher Betrag und Name wie ein früher importierter Umsatz, nur der Text weicht ab (z. B. anderes CSV-Format). ${F.vdupImport ? 'Sie werden trotzdem importiert.' : 'Sie werden übersprungen.'} <label class="row" style="margin-top:8px;gap:8px"><input type="checkbox" data-a="csvVdup" ${F.vdupImport ? 'checked' : ''}> Trotzdem importieren (z. B. wirklich zwei gleiche Zahlungen am selben Tag)</label></div>` : ''}
     <div class="scroll"><table class="t"><thead><tr><th>Datum</th><th>Name</th><th>Verwendungszweck</th><th class="num">Betrag</th><th></th></tr></thead><tbody>
-      ${out.slice(0, 12).map(x => `<tr><td>${dDE(x.datum)}</td><td>${esc(x.partner)}</td><td class="small">${esc(x.text.slice(0, 80))}</td><td class="num">${sgn(x.betrag)}</td><td>${x.match ? '<span class="tag t-ok">abgeglichen</span>' : x.dup ? '<span class="tag t-gray">vorhanden</span>' : (festFromText(x.partner + ' ' + x.text) ? `<span class="tag t-info">${esc(festFromText(x.partner + ' ' + x.text).kuerzel)}</span>` : '')}</td></tr>`).join('')}
+      ${[...out.filter(x => x.vdup), ...out.filter(x => !x.vdup)].slice(0, 12).map(x => `<tr><td>${dDE(x.datum)}</td><td>${esc(x.partner)}</td><td class="small">${esc(x.text.slice(0, 80))}</td><td class="num">${sgn(x.betrag)}</td><td>${x.match ? '<span class="tag t-ok">abgeglichen</span>' : x.vdup ? '<span class="tag t-warn">vermutlich doppelt</span>' : x.dup ? '<span class="tag t-gray">vorhanden</span>' : (festFromText(x.partner + ' ' + x.text) ? `<span class="tag t-info">${esc(festFromText(x.partner + ' ' + x.text).kuerzel)}</span>` : '')}</td></tr>`).join('')}
     </tbody></table></div>${out.length > 12 ? `<p class="xs mut">… und ${out.length - 12} weitere</p>` : ''}</div>`,
     foot: `<button class="btn" data-a="closeModal">Abbrechen</button><button class="btn pri" data-a="csvGo" ${neu || F.abgl ? '' : 'disabled'}>${neu} Umsätze importieren${F.abgl ? ' · ' + F.abgl + ' abgleichen' : ''}</button>` };
 }
 A.csvMap = el => { F.map[el.dataset.k] = +el.value; if(el.dataset.k === 'betrag' && +el.value < 0 && F.map.soll < 0){ const g = guessMap(F.rows[F.hdr]); F.map.soll = g.soll; F.map.haben = g.haben; } drawModal(); };
+A.csvVdup = el => { F.vdupImport = el.checked; drawModal(); };
 A.csvKonto = el => { F.konto = el.value; drawModal(); };
 A.csvHdr = el => { const n = Math.max(1, Math.min(F.rows.length, parseInt(el.value) || 1)) - 1; F.hdr = n; F.sig = F.rows[n].map(c => c.trim()).join('|'); F.map = guessMap(F.rows[n]); drawModal(); };
 A.csvGo = async () => {
@@ -1177,9 +1228,9 @@ VIEWS.kasse = () => {
     <div class="row wrap"><button class="btn ok" data-a="kasseNeu" data-r="E">+ Einnahme</button><button class="btn pri" data-a="kasseNeu" data-r="A">− Ausgabe</button><button class="btn" data-a="bareinzahlung">Bareinzahlung auf Bank</button><button class="btn" data-a="kasseZaehlen">Kasse zählen</button></div></div></div>
   ${lz ? `<div class="note ${Math.abs(lz.differenz) < 0.005 ? 'ok' : 'warn'}" style="margin-top:12px">Letzter Kassensturz ${dDE(lz.datum)}: gezählt ${eur(lz.ist)}, Soll ${eur(lz.soll)} → ${Math.abs(lz.differenz) < 0.005 ? 'stimmt ✓' : 'Differenz ' + sgn(lz.differenz) + ' €'}</div>` : ''}
   <div class="row jb wrap" style="margin:16px 0 8px"><div class="sec" style="margin:0">Kassenbuch – Einträge sind festgeschrieben, Korrektur nur per Storno</div>
-    <select style="max-width:180px" data-a="kasseMonat">${opt('', 'Ganzes Jahr', S.kasseMonat)}${mon.map((m,i) => opt(m, ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'][i], S.kasseMonat)).join('')}</select></div>
+    <div class="row wrap">${sortSelect('kasse')}<select style="max-width:180px" data-a="kasseMonat">${opt('', 'Ganzes Jahr', S.kasseMonat)}${mon.map((m,i) => opt(m, ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'][i], S.kasseMonat)).join('')}</select></div></div>
   ${rows.length ? `<div class="scroll"><table class="t"><thead><tr><th>Datum</th><th>Beleg</th><th>Vorgang</th><th>Zuordnung</th><th class="num">Betrag</th><th class="num">Bestand</th></tr></thead><tbody>
-    ${rows.slice().reverse().map(({b, bestand}) => `<tr class="click" data-a="buchung" data-id="${b.id}" style="${b.storniertDurch||b.stornoVon?'color:var(--mut)':''}"><td>${dDE(b.datum)}</td><td class="small" style="white-space:nowrap">${esc((b.belegIds||[]).map(id => byId('belege', id)?.nr).filter(Boolean).join(', ') || (b.keinBeleg ? '–' : ''))}</td>
+    ${sortiere(rows.slice(), sortWahl('kasse'), r => r.b).map(({b, bestand}) => `<tr class="click" data-a="buchung" data-id="${b.id}" style="${b.storniertDurch||b.stornoVon?'color:var(--mut)':''}"><td>${dDE(b.datum)}</td><td class="small" style="white-space:nowrap">${esc((b.belegIds||[]).map(id => byId('belege', id)?.nr).filter(Boolean).join(', ') || (b.keinBeleg ? '–' : ''))}</td>
       <td><b style="${b.storniertDurch?'text-decoration:line-through':''}">${esc(b.text || b.partner || '')}</b>${b.partner && b.text ? `<div class="xs mut">${esc(b.partner)}</div>` : ''}</td><td>${buchTags(b)}</td>
       <td class="num ${b.betrag>=0?'pos':''}" style="font-weight:600">${sgn(b.betrag)}</td><td class="num">${fmt(bestand)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="card empty">Keine Kassenbuchungen im gewählten Zeitraum.</div>`}`;
 };
@@ -1234,8 +1285,9 @@ A.zSave = async () => {
 VIEWS.feste = () => {
   if(S.festId && byId('feste', S.festId)) return festDetail(byId('feste', S.festId));
   S.festId = null;
+  if(S.festeTab === 'festgeld') return festgeldView();
   const fs = [...D.feste].sort((a,b) => (b.datum||'').localeCompare(a.datum||''));
-  return `<div class="top"><div><div class="lbl">Feste & Veranstaltungen</div><h1>Feste</h1></div><div class="acts"><button class="btn pri" data-a="festNeu">+ Neues Fest</button></div></div>
+  return `<div class="top"><div><div class="lbl">Feste & Veranstaltungen</div><h1>Feste</h1></div><div class="acts"><button class="btn pri" data-a="festNeu">+ Neues Fest</button></div></div>${festeTabs()}
     <div class="note info" style="margin-bottom:12px">Steht das Kürzel (z. B. <b>#SF26</b>) im Verwendungszweck, ordnet die App Bankumsätze automatisch dem Fest zu. Sonst setzt du das Fest im Umsatz von Hand. <b>Extern</b> = wirtschaftlicher Geschäftsbetrieb mit USt · <b>intern</b> = ideeller Bereich ohne USt.</div>
     ${fs.length ? `<div class="grid">${fs.map(f => { const e = festErgebnis(f), st = D.staende.filter(s => s.festId === f.id), off = st.filter(s => s.status !== 'abgeschlossen').length;
       return `<div class="card bcol" style="--c:${f.art==='intern'?'#2F5FA7':'#B3121F'};cursor:pointer" data-a="festOpen" data-id="${f.id}"><div class="row jb"><h2>${esc(f.name)}</h2><span class="small mut">${dDE(f.datum)}</span></div>
@@ -1812,7 +1864,7 @@ async function kiLesen(){
   catch(e){ ref.kiStatus = 'fehler'; ref.kiFehler = e.message; }
   if(F === ref && M) drawModal();
 }
-A.bfKi = () => kiLesen();
+A.bfKi = () => { const e = F.eingangId && byId('eingang', F.eingangId); if(e){ F.kiStatus = 'liest'; e.status = 'wartet'; drawModal(); return save('eingang', e).then(eingangAbarbeiten); } return kiLesen(); };
 function kiAnwenden(f, k){
   f.ki = k; const t = f._touched || {}; const fest = f.zielFixed || f.zahlweg === 'ziel';
   if(k.datum && !t.datum) f.datum = k.datum;
@@ -1845,41 +1897,56 @@ A.belegeHochladen = async () => {
 };
 A.upEins = async () => { const fs = F.fs; await closeModal(true); await eingangNeu([fs]); };
 A.upViele = async () => { const fs = F.fs; await closeModal(true); await eingangNeu(fs.map(f => [f])); };
-async function eingangNeu(gruppen){
-  toast('Wird gespeichert …'); const neu = [];
-  for(const g of gruppen){ const dateien = []; for(const f of g){ try { dateien.push(await storeFile(f)); } catch(e){ alert('Datei nicht gespeichert: ' + e.message); } }
+async function eingangNeu(gruppen, ohnePruefung){
+  toast('Wird gespeichert …'); const neu = [], doppelt = [];
+  for(const g of gruppen){ let dateien = [];
+    if(ohnePruefung){ for(const f of g){ try { dateien.push(await storeFile(f)); } catch(e){ alert('Datei nicht gespeichert: ' + e.message); } } }
+    else { const r = await speichereOhneDoppelte(g); dateien = r.refs; doppelt.push(...r.doppelt); }
     if(dateien.length) neu.push(await save('eingang', { dateien, status: kiKey() ? 'wartet' : 'manuell' }, 'Beleg in den Eingang gelegt')); }
-  if(!neu.length) return;
-  S.archivTab = 'belege'; if(S.view !== 'belege') go('belege'); else rerender();
-  toast(neu.length === 1 ? 'Beleg liegt im Eingang' : neu.length + ' Belege liegen im Eingang');
-  eingangAbarbeiten();
+  if(neu.length){
+    S.archivTab = 'belege'; if(S.view !== 'belege') go('belege'); else rerender();
+    toast(neu.length === 1 ? 'Beleg liegt im Eingang' : neu.length + ' Belege liegen im Eingang');
+    eingangAbarbeiten();
+  }
+  doppeltMeldung(doppelt);
 }
 let eingangLaeuft = false;
+/* liest alles im Eingang aus, 3 gleichzeitig. Auch Belege, die vor dem Schlüssel hochgeladen wurden */
 async function eingangAbarbeiten(){
   if(eingangLaeuft || !kiKey()) return; eingangLaeuft = true;
-  try { let e; while((e = D.eingang.find(x => x.status === 'wartet' || x.status === 'liest'))) await erkenne(e.id); }
-  finally { eingangLaeuft = false; }
+  try {
+    for(const e of D.eingang.filter(x => x.status === 'manuell' || x.status === 'liest')){ e.status = 'wartet'; await save('eingang', e); }
+    const dran = new Set();
+    const arbeiter = async () => { let e; while((e = D.eingang.find(x => x.status === 'wartet' && !dran.has(x.id)))){ dran.add(e.id); await erkenne(e.id); } };
+    await Promise.all([arbeiter(), arbeiter(), arbeiter()]);
+  } finally { eingangLaeuft = false; }
 }
 async function erkenne(id){
   const e = byId('eingang', id); if(!e) return;
   e.status = 'liest'; e.fehler = ''; eingangZeigen();
   let ki, fehler; try { ki = await kiBeleg(e.dateien); } catch(err){ fehler = err.message; }
+  /* ein zweiter Versuch, z. B. wenn die Verbindung kurz weg war oder die KI überlastet ist */
+  if(!ki && !/Schlüssel|Guthaben|Datei|groß/i.test(fehler || '')){ await new Promise(r => setTimeout(r, 4000)); try { ki = await kiBeleg(e.dateien); fehler = ''; } catch(err){ fehler = err.message; } }
   const jetzt = byId('eingang', id); if(!jetzt) return;
   if(ki){ jetzt.ki = ki; jetzt.status = 'gelesen'; } else { jetzt.status = 'fehler'; jetzt.fehler = fehler; }
-  await save('eingang', jetzt); eingangZeigen();
+  await save('eingang', jetzt);
+  /* ist der Beleg gerade im Formular offen, die Felder sofort füllen */
+  if(M && F?.eingangId === id && F.kiStatus === 'liest'){ if(ki){ kiAnwenden(F, ki); F.kiStatus = 'ok'; } else { F.kiStatus = 'fehler'; F.kiFehler = fehler; } drawModal(); }
+  eingangZeigen();
 }
 function eingangZeigen(){ if(!M) rerender(); else rerenderBehind(); }
 const ESTAT = { wartet:['wartet …','t-gray'], liest:['KI liest …','t-info'], gelesen:['gelesen','t-ok'], fehler:['nicht erkannt','t-bad'], manuell:['von Hand erfassen','t-gray'] };
 function eingangVorschlag(e){ if(!e.ki) return null; return eindeutigerVorschlag(umsatzVorschlaege(e.ki.brutto, e.ki.richtung, e.ki.datum, e.ki.partner)); }
 function eingangKarte(){
   if(!D.eingang.length) return '';
-  const zuordenbar = D.eingang.filter(e => e.status === 'gelesen' && eingangVorschlag(e));
+  const zuordenbar = D.eingang.filter(e => e.status === 'gelesen' && eingangVorschlag(e) && !eingangDoppelt(e));
   return `<div class="card" style="margin-bottom:14px;border:2px solid var(--amberln)"><div class="row jb wrap"><h2>Eingang · ${D.eingang.length} ${D.eingang.length === 1 ? 'Beleg' : 'Belege'}</h2>
-    ${zuordenbar.length > 1 ? `<button class="btn ok" data-a="eingangAlle">Alle ${zuordenbar.length} passenden zuordnen</button>` : ''}</div>
+    <div class="row wrap">${kiKey() && D.eingang.some(e => e.status === 'fehler') ? `<button class="btn" data-a="eingangNochmal">Nicht erkannte nochmal lesen</button>` : ''}${zuordenbar.length > 1 ? `<button class="btn ok" data-a="eingangAlle">Alle ${zuordenbar.length} passenden zuordnen</button>` : ''}</div></div>
+    ${(n => n ? `<p class="small mut" style="margin:6px 0 0">Die KI liest gerade ${n} ${n === 1 ? 'Beleg' : 'Belege'} aus. Du kannst solange weiterarbeiten; die Vorschläge erscheinen von selbst.</p>` : '')(D.eingang.filter(e => e.status === 'wartet' || e.status === 'liest').length)}
     <div class="list" style="margin-top:10px;border:1px solid var(--line)">${D.eingang.map(e => { const v = eingangVorschlag(e), k = e.ki;
       return `<div class="li" style="cursor:default">${thumb(e.dateien[0], e.dateien)}<div class="main" data-a="eingangPruefen" data-id="${e.id}" style="cursor:pointer">
         <div class="t1">${esc(k?.partner || e.dateien[0]?.name || 'Beleg')}</div><div class="t2">${k ? (k.datum ? dDE(k.datum) + ' · ' : '') + esc(k.beschreibung || '') : esc(e.fehler || '')}</div>
-        <div class="t3"><span class="tag ${ESTAT[e.status][1]}">${ESTAT[e.status][0]}</span>${v ? `<span class="tag t-ok">passt zu ${dKurz(v.datum)} ${esc(kontoName(v.konto))}: ${esc(v.partner || v.text || '')}</span>` : (k ? '<span class="tag t-warn">kein eindeutiger Umsatz</span>' : '')}</div></div>
+        <div class="t3"><span class="tag ${ESTAT[e.status][1]}">${ESTAT[e.status][0]}</span>${(dp => dp ? `<span class="tag t-bad">schon erfasst? Beleg ${esc(dp.nr)}</span>` : '')(eingangDoppelt(e))}${v ? `<span class="tag t-ok">passt zu ${dKurz(v.datum)} ${esc(kontoName(v.konto))}: ${esc(v.partner || v.text || '')}</span>` : (k ? '<span class="tag t-warn">kein eindeutiger Umsatz</span>' : '')}</div></div>
         ${k ? `<div class="amt">${k.richtung === 'E' ? '+' : '−'}${fmt(k.brutto)} €</div>` : ''}
         <div class="row">${v ? `<button class="btn sm ok" data-a="eingangZu" data-id="${e.id}">Zuordnen</button>` : ''}<button class="btn sm" data-a="eingangPruefen" data-id="${e.id}">Prüfen</button><button class="btn sm ghost" data-a="eingangWeg" data-id="${e.id}" aria-label="Aus dem Eingang löschen">${ic('x',16)}</button></div></div>`; }).join('')}</div>
     <p class="xs mut" style="margin:8px 0 0">„Zuordnen“ hängt den Beleg an den vorgeschlagenen Umsatz; dessen Bereich, Kategorie und Fest bleiben. „Prüfen“ öffnet den Beleg mit allen erkannten Feldern.</p></div>`;
@@ -1887,7 +1954,7 @@ function eingangKarte(){
 async function eingangUebernehmen(e, b){
   const k = e.ki;
   const partner = k.partner || b.partner || '', firma = await firmaAusKi(k, partner);
-  const beleg = await save('belege', { nr: await nextBelegNr(k.datum || b.datum), datum: k.datum || b.datum, partner, betrag: k.brutto, richtung: k.richtung, text: k.beschreibung || '', dateien: e.dateien, eigenbeleg:false, kiGelesen:true, ...(firma ? { firmaId:firma.id } : {}) }, 'Beleg erfasst (KI)');
+  const beleg = await save('belege', { nr: await nextBelegNr(k.datum || b.datum), datum: k.datum || b.datum, partner, betrag: k.brutto, richtung: k.richtung, text: k.beschreibung || '', ...(k.nummer ? { rgNr:k.nummer } : {}), dateien: e.dateien, eigenbeleg:false, kiGelesen:true, ...(firma ? { firmaId:firma.id } : {}) }, 'Beleg erfasst (KI)');
   b.belegIds = [...(b.belegIds || []), beleg.id]; if(firma && !b.firmaId && !firmaZuName(b.partner)) b.firmaId = firma.id;
   if(!bereichOf(b) && k.bereich){ b.bereich = k.bereich; b.kategorie = k.kategorie || null; b.festId = k.festId || null; b.autoLern = true; }
   if(steuerPflichtig(b) && !(b.steuer?.length) && k.pos.length && Math.abs(k.pos.reduce((a, p) => a + p.brutto, 0) - Math.abs(b.betrag)) < 0.01) b.steuer = k.pos;
@@ -1895,9 +1962,11 @@ async function eingangUebernehmen(e, b){
   await remove('eingang', e.id);
   return beleg;
 }
-A.eingangZu = async el => { const e = byId('eingang', el.dataset.id), b = eingangVorschlag(e); if(!b) return; const x = await eingangUebernehmen(e, b); toast('Beleg ' + x.nr + ' → ' + (b.partner || b.text || 'Umsatz') + ' ' + sgn(b.betrag) + ' €'); rerender(); };
+A.eingangZu = async el => { const e = byId('eingang', el.dataset.id), b = eingangVorschlag(e); if(!b) return; const dp = eingangDoppelt(e);
+  if(dp && !confirm(`Beleg ${dp.nr} (${dp.partner || ''}, ${eur(dp.betrag)}, ${dDE(dp.datum)}) sieht gleich aus.\n\nTrotzdem als neuen Beleg zuordnen?`)) return; const x = await eingangUebernehmen(e, b); toast('Beleg ' + x.nr + ' → ' + (b.partner || b.text || 'Umsatz') + ' ' + sgn(b.betrag) + ' €'); rerender(); };
+A.eingangNochmal = async () => { for(const e of D.eingang.filter(e => e.status === 'fehler')){ e.status = 'wartet'; await save('eingang', e); } rerender(); eingangAbarbeiten(); };
 A.eingangAlle = async () => {
-  const L = D.eingang.filter(e => e.status === 'gelesen').map(e => [e, eingangVorschlag(e)]).filter(([, b]) => b);
+  const L = D.eingang.filter(e => e.status === 'gelesen' && !eingangDoppelt(e)).map(e => [e, eingangVorschlag(e)]).filter(([, b]) => b);
   if(!confirm(L.length + ' Belege den vorgeschlagenen Umsätzen zuordnen?\n\nDie Zuordnungen kannst du danach im Archiv prüfen und im Umsatz wieder lösen.')) return;
   const benutzt = new Set(); let n = 0;
   for(const [e, b] of L){ if(benutzt.has(b.id) || b.belegIds?.length) continue; benutzt.add(b.id); await eingangUebernehmen(e, b); n++; }
@@ -1906,7 +1975,8 @@ A.eingangAlle = async () => {
 A.eingangWeg = async el => { const e = byId('eingang', el.dataset.id); if(!e || !confirm('Diesen Beleg aus dem Eingang löschen?')) return; for(const d of e.dateien) try { await store.delFile(d.fileId); } catch(_){} await remove('eingang', e.id, 'Beleg aus dem Eingang gelöscht'); rerender(); };
 A.eingangPruefen = el => {
   const e = byId('eingang', el.dataset.id); if(!e) return;
-  const f = neuesBelegForm({ files:[...e.dateien], eingangId:e.id, kiStatus: e.ki ? 'ok' : e.status === 'fehler' ? 'fehler' : '', kiFehler:e.fehler });
+  const f = neuesBelegForm({ files:[...e.dateien], eingangId:e.id, kiStatus: e.ki ? 'ok' : e.status === 'fehler' ? 'fehler' : (kiKey() && ['wartet','liest','manuell'].includes(e.status)) ? 'liest' : '', kiFehler:e.fehler });
+  if(f.kiStatus === 'liest' && e.status === 'manuell'){ e.status = 'wartet'; save('eingang', e).then(eingangAbarbeiten); }
   if(e.ki) kiAnwenden(f, e.ki);
   openBelegForm(f);
 };
@@ -1926,6 +1996,71 @@ A.kiSpeichern = async el => {
   catch(e){ setKiKey(alt); el.disabled = false; alert(e.message); }
 };
 A.kiWeg = () => { setKiKey(''); toast('Schlüssel entfernt'); rerender(); };
+
+/* =====================================================================
+   Doppelte Belege erkennen
+   1. gleiche Datei (Prüfsumme) – beim Hochladen, auch gegen den Eingang
+   2. gleicher Inhalt (anderes Foto derselben Rechnung) – nach dem Auslesen:
+      gleicher Betrag + Lieferant + (Datum oder Rechnungsnummer)
+   ===================================================================== */
+async function dateiHash(buf){
+  if(crypto.subtle) try { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(b => b.toString(16).padStart(2, '0')).join(''); } catch(_){}
+  /* Ersatz ohne sicheren Kontext: FNV-1a über alle Bytes + Länge */
+  const u = new Uint8Array(buf); let h = 0x811c9dc5, g = 0x01000193 ^ u.length;
+  for(let i = 0; i < u.length; i++){ h = Math.imul(h ^ u[i], 16777619); g = Math.imul(g ^ u[i], 2246822519); }
+  return 'f' + (h >>> 0).toString(16) + (g >>> 0).toString(16) + u.length;
+}
+/* Prüfsummen aller gespeicherten Belegdateien; ältere Dateien ohne Prüfsumme werden einmalig nachgerechnet */
+let hashesNachgerechnet = false;
+async function bekannteDateien(){
+  const M = new Map(), quellen = [...D.belege.map(x => ['belege', x]), ...D.eingang.map(e => ['eingang', e])];
+  if(!hashesNachgerechnet){
+    for(const [c, o] of quellen){ let geaendert = false;
+      for(const d of o.dateien || []) if(!d.h){ const f = await store.getFile(d.fileId); if(f){ d.h = await dateiHash(f.data); geaendert = true; } }
+      if(geaendert) await save(c, o); }
+    hashesNachgerechnet = true;
+  }
+  for(const [c, o] of quellen) for(const d of o.dateien || []) for(const h of [d.h, d.h0]) if(h && !M.has(h)) M.set(h, { c, o });
+  return M;
+}
+function fundText(t){ return t.c === 'eingang' ? 'liegt schon im Eingang' : `ist schon Beleg ${t.o.nr} (${[t.o.partner, eur(t.o.betrag), dDE(t.o.datum)].filter(Boolean).join(', ')})`; }
+/* Dateien speichern, Doppelte nicht: { refs, doppelt:[{ file, text }] } */
+async function speichereOhneDoppelte(files){
+  const M = await bekannteDateien(), refs = [], doppelt = [];
+  for(const f of files){
+    let r; try { r = await storeFile(f); } catch(e){ alert('Datei nicht gespeichert: ' + e.message); continue; }
+    const t = M.get(r.h0) || M.get(r.h) || (refs.some(x => x.h === r.h || x.h0 === r.h0) && { c:'neu' });
+    if(t){ try { await store.delFile(r.fileId); } catch(_){} doppelt.push({ file:f, text: t.c === 'neu' ? 'war doppelt ausgewählt' : fundText(t) }); }
+    else refs.push(r);
+  }
+  return { refs, doppelt };
+}
+/* Formular (ein Beleg): bei Doppelten einzeln nachfragen */
+async function dateienFuerFormular(files){
+  const { refs, doppelt } = await speichereOhneDoppelte(files);
+  for(const d of doppelt) if(confirm(`„${d.file.name}“ ${d.text}.\n\nTrotzdem noch einmal hinzufügen?`)) try { refs.push(await storeFile(d.file)); } catch(e){ alert(e.message); }
+  return refs;
+}
+
+/* Inhaltlich gleicher Beleg schon im Archiv? */
+function belegAehnlich({ partner, betrag, datum, rgNr, richtung }, ohneId){
+  const n = Math.abs(+betrag); if(!n || isNaN(n)) return null;
+  const rg = String(rgNr || '').replace(/\s+/g, '').toLowerCase();
+  return D.belege.find(x => x.id !== ohneId && Math.abs(Math.abs(x.betrag) - n) < 0.005 && (!richtung || !x.richtung || x.richtung === richtung) && (
+    (rg && rg.length >= 3 && String(x.rgNr || '').replace(/\s+/g, '').toLowerCase() === rg) ||
+    (datum && x.datum === datum && (!partner || !x.partner || nameGleich(partner, x.partner))))) || null;
+}
+const eingangDoppelt = e => e.ki ? belegAehnlich({ partner:e.ki.partner, betrag:e.ki.brutto, datum:e.ki.datum, rgNr:e.ki.nummer, richtung:e.ki.richtung }) : null;
+function doppeltHinweis(x){ return x ? `<div class="note warn small" style="margin-top:10px"><b>Schon erfasst?</b> Beleg ${esc(x.nr)} hat denselben Betrag${x.rgNr ? ' bzw. dieselbe Rechnungsnummer' : ''}: ${esc([x.partner, dDE(x.datum), eur(x.betrag)].filter(Boolean).join(' · '))}. <button class="btn sm" data-a="datei" data-id="${x.dateien?.[0]?.fileId || ''}" data-liste="${(x.dateien || []).map(d => d.fileId).join(',')}" ${x.dateien?.length ? '' : 'disabled'}>Ansehen</button></div>` : ''; }
+
+/* Mitteilung nach dem Hochladen in den Eingang */
+function doppeltMeldung(doppelt){
+  if(!doppelt.length) return;
+  F = { doppelt };
+  openModal({ render: () => ({ title: doppelt.length === 1 ? 'Datei schon vorhanden' : doppelt.length + ' Dateien schon vorhanden', body:`<div class="card"><p style="margin:0 0 10px">Diese Dateien wurden nicht noch einmal hochgeladen:</p><ul style="margin:0;padding-left:20px">${doppelt.map(d => `<li><b>${esc(d.file.name)}</b> ${esc(d.text)}</li>`).join('')}</ul></div>`,
+    foot:`<button class="btn" data-a="doppeltTrotzdem">Trotzdem hochladen</button><button class="btn pri" data-a="closeModal">OK</button>` }) });
+}
+A.doppeltTrotzdem = async () => { const fs = F.doppelt.map(d => d.file); await closeModal(true); await eingangNeu(fs.map(f => [f]), true); };
 
 /* =====================================================================
    Firmen – wie in der App „Sanierungskosten“: Kontaktdaten und alle
@@ -2062,6 +2197,191 @@ function firmaKiHinweis(k, name){
 }
 
 /* =====================================================================
+   Festgeld: Besuch fremder Feuerwehrfeste. Jeder Teilnehmer bekommt einen
+   festen Betrag (z. B. 10 €). Der Kassier gibt jedem Gruppenführer einen
+   Vorschuss mit, der Rest kommt zurück. Die App bucht automatisch:
+     Mitgeben:   Kasse −Vorschuss   (ideell · Festgeld) + Beleg „Vorschuss-Quittung“
+     Abrechnen:  Kasse +Rückgabe    (Kostenminderung)  + Beleg „Abrechnung“ mit Unterschriftenliste
+   Ergebnis = Vorschuss − Rückgabe = Teilnehmer × Betrag je Person.
+   ===================================================================== */
+const FG_KAT = 'Festgeld (Besuch Feste)';
+async function fgKategorie(){
+  let k = D.kategorien.find(k => k.bereich === 'ideell' && k.name === FG_KAT);
+  if(!k) k = await save('kategorien', { bereich:'ideell', name:FG_KAT, ohneUst:true }, 'Kategorie angelegt');
+  return k.id;
+}
+const fgSatz = () => +SET.festgeldSatz || 10;
+function fgGruppe(g){ const mit = +g.mitgegeben || 0, zur = g.abgerechnet ? +g.zurueck || 0 : 0, verbr = r2(mit - zur), soll = g.abgerechnet ? r2((+g.personen || 0) * g.satz) : null;
+  return { mit, zur, verbr, soll, diff: g.abgerechnet ? r2(verbr - soll) : 0 }; }
+function fgSummen(a){ const s = { mit:0, zur:0, verbr:0, personen:0, offen:0 };
+  for(const g of a.gruppen){ const x = fgGruppe(g); s.mit += x.mit; s.zur += x.zur; if(g.abgerechnet){ s.verbr += x.verbr; s.personen += +g.personen || 0; } else s.offen++; }
+  for(const k of ['mit','zur','verbr']) s[k] = r2(s[k]); return s; }
+const fgOffen = () => D.festgeld.flatMap(a => a.gruppen.filter(g => !g.abgerechnet).map(g => ({ a, g })));
+
+/* ---------- Liste (Reiter in „Feste“) ---------- */
+function festgeldView(){
+  const y = String(jahr()), L = D.festgeld.filter(a => (a.datum || '').startsWith(y)).sort((a, b) => (b.datum || '').localeCompare(a.datum || ''));
+  const jahrS = L.reduce((s, a) => { const x = fgSummen(a); s.verbr += x.verbr; s.personen += x.personen; return s; }, { verbr:0, personen:0 });
+  return `<div class="top"><div><div class="lbl">Besuch anderer Feuerwehrfeste</div><h1>Festgeld</h1></div><div class="acts"><button class="btn pri" data-a="fgNeu">+ Fest besuchen</button></div></div>
+    ${festeTabs()}
+    <div class="note info" style="margin-bottom:12px">So läuft es: Fest anlegen → jedem Gruppenführer Geld mitgeben (wird sofort aus der Kasse gebucht) → Quittungsliste drucken und mitgeben → danach Rückgabe, Teilnehmerzahl und Foto der unterschriebenen Liste erfassen. Die App bucht die Rückgabe und legt die Belege an.</div>
+    ${L.length ? `<div class="list">${L.map(a => { const s = fgSummen(a);
+      return `<div class="li" data-a="fgOpen" data-id="${a.id}"><div class="main"><div class="t1">${esc(a.anlass)}</div><div class="t2">${dDE(a.datum)} · ${a.gruppen.length} ${a.gruppen.length === 1 ? 'Gruppe' : 'Gruppen'} · ${fmt(a.satz)} € je Person</div><div class="t3">${s.offen ? `<span class="tag t-warn">${s.offen} noch nicht abgerechnet</span>` : a.gruppen.length ? '<span class="tag t-ok">abgerechnet</span>' : '<span class="tag t-gray">noch kein Geld mitgegeben</span>'}${s.personen ? `<span class="tag t-gray">${s.personen} Teilnehmer</span>` : ''}</div></div><div class="amt">${eur(s.offen ? s.mit - s.zur : s.verbr)}<div class="xs mut" style="font-weight:400">${s.offen ? 'unterwegs' : 'verbraucht'}</div></div></div>`; }).join('')}</div>
+      <p class="small mut">${y}: ${L.length} ${L.length === 1 ? 'Fest' : 'Feste'} besucht · ${eur(jahrS.verbr)} Festgeld · ${jahrS.personen} Teilnahmen. Wer bei allen dabei war, hat ${eur(L.length * fgSatz())} bekommen.</p>`
+      : `<div class="card empty">${y} noch kein Festbesuch erfasst.</div>`}
+    <div class="note warn small" style="margin-top:12px"><b>Bitte im Vorstand klären:</b> Die Finanzverwaltung sieht Geldgeschenke an Mitglieder als schädlich für die Gemeinnützigkeit an. Erlaubt sind nur übliche Annehmlichkeiten, etwa bei Ausflügen. Sicherer ist es, wenn der Gruppenführer die Getränke vor Ort bezahlt und Quittungen mitbringt. Die App bucht beide Wege gleich: Vorschuss raus, Rest zurück.</div>`;
+}
+function festeTabs(){ return `<div class="chips" style="margin-bottom:12px"><button class="chip ${S.festeTab !== 'festgeld' ? 'on' : ''}" data-a="festeTab" data-v="feste">Eigene Feste</button><button class="chip ${S.festeTab === 'festgeld' ? 'on' : ''}" data-a="festeTab" data-v="festgeld">Festgeld ${fgOffen().length ? `<span class="tag t-warn" style="margin-left:4px">${fgOffen().length} offen</span>` : ''}</button></div>`; }
+A.festeTab = el => { S.festeTab = el.dataset.v; S.festId = null; rerender(); };
+
+/* ---------- Fest anlegen ---------- */
+A.fgNeu = () => {
+  F = { anlass:'', datum: today(), satz: fmt(fgSatz()), konto: kassen()[0]?.id || bankKonten()[0]?.id };
+  openModal({ render: () => ({ title:'Fest besuchen', body:`<div class="card"><div class="fields">
+    <label class="field" style="grid-column:1/-1"><span>Welches Fest?</span><input data-f="anlass" placeholder="z. B. 150 Jahre FF Waldbüttelbrunn" value="${esc(F.anlass)}"></label>
+    <label class="field"><span>Datum</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label>
+    <label class="field"><span>Festgeld je Person (€)</span><input inputmode="decimal" data-f="satz" value="${esc(F.satz)}"></label>
+    <label class="field"><span>Geld kommt aus</span><select data-f="konto">${D.konten.filter(k => !k.inaktiv).map(k => opt(k.id, k.name, F.konto)).join('')}</select></label></div></div>`,
+    foot:`<button class="btn" data-a="closeModal">Abbrechen</button><button class="btn pri" data-a="fgAnlegen">Anlegen</button>` }) });
+};
+A.fgAnlegen = async () => {
+  const satz = r2(parseNum(F.satz)); if(!F.anlass.trim()) return alert('Bitte das Fest eintragen.'); if(!(satz > 0)) return alert('Betrag je Person prüfen.');
+  if(satz !== fgSatz()){ SET.festgeldSatz = satz; await saveSettings(); }
+  const a = await save('festgeld', { anlass:F.anlass.trim(), datum:F.datum, satz, konto:F.konto, gruppen:[] }, 'Festbesuch angelegt');
+  await closeModal(true); S.festeTab = 'festgeld'; rerender(); openFg(a.id);
+};
+
+/* ---------- Ein Festbesuch ---------- */
+A.fgOpen = el => { closeModal(true); openFg(el.dataset.id); };
+function openFg(id){ F = { id }; openModal({ render: fgRender, after: () => fillThumbs(document.getElementById('sheet')) }); }
+function fgRender(){
+  const a = byId('festgeld', F.id); if(!a) return { title:'Festgeld', body:'<div class="card empty">Nicht mehr vorhanden.</div>' };
+  const s = fgSummen(a);
+  const zeilen = a.gruppen.map((g, i) => { const x = fgGruppe(g), bel = [g.belegMit, g.belegZur].map(id => byId('belege', id)).filter(Boolean), files = bel.flatMap(b => b.dateien || []);
+    return `<div class="li" style="cursor:default">${files.length ? thumb(files.at(-1), files) : ''}<div class="main"><div class="t1">${esc(g.gf)}</div>
+      <div class="t2">mitgegeben ${eur(x.mit)} am ${dDE(g.mitDatum)}${g.abgerechnet ? ` · zurück ${eur(x.zur)} · ${g.personen} × ${fmt(g.satz)} € = ${eur(x.soll)}` : ''}</div>
+      <div class="t3">${!g.abgerechnet ? '<span class="tag t-warn">noch nicht abgerechnet</span>' : Math.abs(x.diff) < 0.005 ? '<span class="tag t-ok">stimmt ✓</span>' : `<span class="tag t-bad">Differenz ${sgn(-x.diff)} €</span>`}${bel.map(b => `<span class="tag t-gray">Beleg ${esc(b.nr)}</span>`).join('')}${g.abgerechnet && !g.listeFoto ? '<span class="tag t-warn">Liste fehlt</span>' : ''}</div></div>
+      <div class="amt">${eur(g.abgerechnet ? x.verbr : x.mit)}<div class="xs mut" style="font-weight:400">${g.abgerechnet ? 'verbraucht' : 'unterwegs'}</div></div>
+      <div class="row wrap" style="gap:6px">${g.abgerechnet ? `${!g.listeFoto ? `<button class="btn sm" data-a="fgFoto" data-i="${i}">${ic('cam',16)} Liste</button>` : ''}` : `<button class="btn sm ok" data-a="fgRueck" data-i="${i}">Abrechnen</button>`}<button class="btn sm" data-a="fgListe" data-i="${i}">Liste drucken</button></div></div>`; }).join('');
+  return { title: esc(a.anlass), wide:true, body:`<div class="stack">
+    <div class="card"><div class="row jb wrap"><div><div class="lbl">${dDE(a.datum)} · ${fmt(a.satz)} € je Person · aus ${esc(kontoName(a.konto))}</div><h2>${esc(a.anlass)}</h2></div><button class="btn pri" data-a="fgMit">+ Gruppenführer Geld mitgeben</button></div>
+      <div class="grid" style="margin-top:12px"><div><div class="lbl">Mitgegeben</div><div class="big">${eur(s.mit)}</div></div><div><div class="lbl">Zurück</div><div class="big">${eur(s.zur)}</div></div><div><div class="lbl">Verbraucht</div><div class="big">${eur(s.verbr)}</div><div class="xs mut">${s.personen} Teilnehmer</div></div></div></div>
+    ${zeilen ? `<div class="list" style="border:1px solid var(--line)">${zeilen}</div>` : '<div class="card empty">Noch keinem Gruppenführer Geld mitgegeben.</div>'}
+    <p class="xs mut">„Liste drucken“ erzeugt die Quittungsliste für den Gruppenführer: oben quittiert er den Vorschuss, darunter unterschreibt jeder Teilnehmer, unten wird die Rückgabe quittiert. Das Foto davon ist der Beleg.</p></div>`,
+    foot:`${a.gruppen.length ? '' : `<button class="btn" data-a="fgWeg">Löschen</button>`}<button class="btn" data-a="closeModal">Schließen</button>` };
+}
+A.fgWeg = async () => { const a = byId('festgeld', F.id); if(a.gruppen.length || !confirm('Festbesuch löschen?')) return; await remove('festgeld', a.id, 'Festbesuch gelöscht'); await closeModal(true); rerender(); };
+
+/* Geld mitgeben → Kasse −Betrag, Beleg Vorschuss-Quittung */
+A.fgMit = () => {
+  const a = byId('festgeld', F.id), namen = [...new Set(D.festgeld.flatMap(x => x.gruppen.map(g => g.gf)))].sort((x, y) => x.localeCompare(y, 'de'));
+  F = { id:a.id, schritt:'mit', gf:'', betrag:'', personen:'', datum: today() };
+  openModal({ render: () => ({ title:'Geld mitgeben', body:`<div class="card"><div class="fields">
+    <label class="field"><span>Gruppenführer</span><input data-f="gf" list="gfliste" value="${esc(F.gf)}"><datalist id="gfliste">${namen.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+    <label class="field"><span>Erwartete Teilnehmer</span><input inputmode="numeric" data-f="personen" data-live="fgVor" value="${esc(F.personen)}"></label>
+    <label class="field"><span>Mitgegeben (€)</span><input inputmode="decimal" data-f="betrag" value="${esc(F.betrag)}" placeholder="${a.satz ? 'Vielfaches von ' + fmt(a.satz) : ''}"></label>
+    <label class="field"><span>Datum</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label></div>
+    <p class="small mut" style="margin:10px 0 0">Wird sofort als Ausgabe aus <b>${esc(kontoName(a.konto))}</b> gebucht (ideeller Bereich · ${FG_KAT}). Kasse aktuell: ${eur(kontoSaldo(byId('konten', a.konto)))}.</p></div>`,
+    foot:`<button class="btn" data-a="fgZurueck">Abbrechen</button><button class="btn pri" data-a="fgMitBuchen">Buchen</button>` }) });
+};
+LIVE.fgVor = () => { const a = byId('festgeld', F.id), n = parseInt(F.personen); const i = document.querySelector('[data-f="betrag"]'); if(i && n > 0 && !F._touched?.betrag){ F.betrag = fmt(n * a.satz); i.value = F.betrag; } };
+A.fgZurueck = async () => { const id = F.id; await closeModal(true); openFg(id); };
+A.fgMitBuchen = async () => {
+  const a = byId('festgeld', F.id), betrag = r2(parseNum(F.betrag)), gf = F.gf.trim();
+  if(!gf) return alert('Bitte den Gruppenführer eintragen.'); if(!(betrag > 0)) return alert('Betrag prüfen.');
+  const kat = await fgKategorie(), text = `Festgeld ${a.anlass} – Vorschuss an ${gf}`;
+  const pdf = await fgBelegPdf(a, { gf, mitgegeben:betrag, mitDatum:F.datum }, 'mit');
+  const ref = await storeFile(new File([pdf], `Festgeld-Vorschuss ${gf}.pdf`, { type:'application/pdf' }));
+  const beleg = await save('belege', { nr: await nextBelegNr(F.datum), datum:F.datum, partner:gf, betrag, richtung:'A', text, dateien:[ref], eigenbeleg:true, festgeldId:a.id }, 'Beleg erfasst (Festgeld)');
+  const b = await save('buchungen', { konto:a.konto, datum:F.datum, betrag:-betrag, richtung:'A', partner:gf, text, bereich:'ideell', kategorie:kat, belegIds:[beleg.id], quelle:'festgeld', festgeldId:a.id, festgeschrieben:true }, 'Festgeld mitgegeben');
+  a.gruppen.push({ id:uid(), gf, mitgegeben:betrag, mitDatum:F.datum, satz:a.satz, erwartet: parseInt(F.personen) || null, buchMit:b.id, belegMit:beleg.id, abgerechnet:false });
+  await save('festgeld', a); toast(eur(betrag) + ' an ' + gf + ' gebucht'); await closeModal(true); rerender(); openFg(a.id);
+};
+
+/* Abrechnen → Kasse +Rückgabe (Kostenminderung), Beleg Abrechnung + Liste */
+A.fgRueck = el => {
+  const a = byId('festgeld', F.id), g = a.gruppen[+el.dataset.i];
+  F = { id:a.id, i:+el.dataset.i, zurueck:'', personen: g.erwartet ? String(g.erwartet) : '', datum: today(), files:[] };
+  const calc = () => { const z = parseNum(F.zurueck), n = parseInt(F.personen); if(isNaN(z) || !(n >= 0)) return ''; const verbr = r2(g.mitgegeben - z), soll = r2(n * g.satz), d = r2(verbr - soll);
+    return `<div class="note ${Math.abs(d) < 0.005 ? 'ok' : 'warn'} small" style="margin-top:10px">${eur(g.mitgegeben)} − ${eur(z)} zurück = <b>${eur(verbr)} verbraucht</b> · laut Liste ${n} × ${fmt(g.satz)} € = ${eur(soll)}${Math.abs(d) < 0.005 ? ' ✓' : ` → <b>${d > 0 ? 'es fehlen' : 'zu viel zurück:'} ${eur(Math.abs(d))}</b>. Bitte klären; gebucht wird, was tatsächlich zurückkam.`}</div>`; };
+  F.calc = calc;
+  openModal({ render: () => ({ title:'Abrechnen: ' + esc(g.gf), body:`<div class="card"><div class="fields">
+    <label class="field"><span>Zurückbekommen (€)</span><input inputmode="decimal" data-f="zurueck" data-live="fgCalc" value="${esc(F.zurueck)}"></label>
+    <label class="field"><span>Teilnehmer laut Liste</span><input inputmode="numeric" data-f="personen" data-live="fgCalc" value="${esc(F.personen)}"></label>
+    <label class="field"><span>Datum der Rückgabe</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label></div>
+    <div id="fgcalc">${calc()}</div>
+    <div class="row wrap" style="margin-top:12px">${F.files.map((f, j) => thumb(f, F.files)).join('')}<button class="btn sm" data-a="fgFotoForm">${ic('cam',16)} Unterschriftenliste fotografieren</button></div></div>`,
+    foot:`<button class="btn" data-a="fgZurueck">Abbrechen</button><button class="btn pri" data-a="fgRueckBuchen">Abrechnen und buchen</button>` }),
+    after: () => fillThumbs(document.getElementById('sheet')),
+    onClose: async () => { if(!F._saved) for(const x of F.files || []) try { await store.delFile(x.fileId); } catch(_){} return true; } });
+};
+LIVE.fgCalc = () => { const el = document.getElementById('fgcalc'); if(el && F.calc) el.innerHTML = F.calc(); };
+A.fgFotoForm = async () => { const fs = await pickFiles('image/*,application/pdf', true); F.files.push(...await dateienFuerFormular(fs)); drawModal(); };
+A.fgRueckBuchen = async () => {
+  const a = byId('festgeld', F.id), g = a.gruppen[F.i], zur = r2(parseNum(F.zurueck)), n = parseInt(F.personen);
+  if(isNaN(zur) || zur < 0 || zur > g.mitgegeben) return alert('Rückgabe prüfen (0 bis ' + eur(g.mitgegeben) + ').');
+  if(!(n >= 0)) return alert('Bitte die Teilnehmerzahl laut Liste eintragen.');
+  const verbr = r2(g.mitgegeben - zur), soll = r2(n * g.satz);
+  if(Math.abs(verbr - soll) > 0.005 && !confirm(`Verbraucht ${eur(verbr)}, laut Liste aber ${eur(soll)}.\n\nTrotzdem so abrechnen?`)) return;
+  if(!F.files.length && !confirm('Ohne Foto der Unterschriftenliste abrechnen? Du kannst es später nachreichen.')) return;
+  Object.assign(g, { zurueck:zur, personen:n, zurDatum:F.datum, abgerechnet:true, listeFoto: !!F.files.length });
+  const kat = await fgKategorie(), pdf = await fgBelegPdf(a, g, 'zur');
+  const ref = await storeFile(new File([pdf], `Festgeld-Abrechnung ${g.gf}.pdf`, { type:'application/pdf' }));
+  const text = `Festgeld ${a.anlass} – Abrechnung ${g.gf}: ${n} × ${fmt(g.satz)} €`;
+  const beleg = await save('belege', { nr: await nextBelegNr(F.datum), datum:F.datum, partner:g.gf, betrag:zur, richtung:'E', text, dateien:[ref, ...F.files], eigenbeleg:!F.files.length, festgeldId:a.id }, 'Beleg erfasst (Festgeld)');
+  g.belegZur = beleg.id;
+  if(zur > 0){ const b = await save('buchungen', { konto:a.konto, datum:F.datum, betrag:zur, richtung:'A', partner:g.gf, text:`Festgeld ${a.anlass} – Rückgabe ${g.gf}`, bereich:'ideell', kategorie:kat, belegIds:[beleg.id], quelle:'festgeld', festgeldId:a.id, festgeschrieben:true }, 'Festgeld-Rückgabe gebucht'); g.buchZur = b.id; }
+  /* Liste auch an den Vorschuss-Beleg hängen, damit beide Buchungen sie zeigen */
+  if(F.files.length){ const bm = byId('belege', g.belegMit); if(bm){ bm.dateien = [...bm.dateien, ...F.files]; bm.eigenbeleg = false; await save('belege', bm); } }
+  await save('festgeld', a); F._saved = true;
+  toast(`${g.gf}: ${eur(verbr)} verbraucht${zur ? ', ' + eur(zur) + ' zurück gebucht' : ''}`); await closeModal(true); rerender(); openFg(a.id);
+};
+/* Liste nachreichen */
+A.fgFoto = async el => {
+  const a = byId('festgeld', F.id), g = a.gruppen[+el.dataset.i]; const fs = await pickFiles('image/*,application/pdf', true); if(!fs.length) return;
+  const refs = await dateienFuerFormular(fs); if(!refs.length) return;
+  for(const id of [g.belegZur, g.belegMit]){ const b = byId('belege', id); if(b){ b.dateien = [...b.dateien, ...refs]; b.eigenbeleg = false; await save('belege', b, 'Unterschriftenliste ergänzt'); } }
+  g.listeFoto = true; await save('festgeld', a); drawModal(); rerenderBehind();
+};
+
+/* ---------- PDFs: Quittungsliste und Eigenbelege ---------- */
+A.fgListe = async el => { const a = byId('festgeld', F.id), g = a.gruppen[+el.dataset.i]; download(new Blob([await fgListePdf(a, g)], { type:'application/pdf' }), `Festgeld ${a.anlass} - ${g.gf}.pdf`.replace(/[\\/:*?"<>|]/g, '')); };
+async function fgPdfStart(){
+  if(typeof PDFLib === 'undefined') throw new Error('PDF-Bibliothek fehlt.');
+  const { PDFDocument, StandardFonts, rgb } = PDFLib, doc = await PDFDocument.create(), f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold);
+  const pg = doc.addPage([595.28, 841.89]);
+  const t = (s, x, y, size = 11, font = f) => pg.drawText(pdfSafe(s), { x, y, size, font, color: rgb(0, 0, 0) });
+  const linie = (x1, y, x2, w = .6) => pg.drawLine({ start:{ x:x1, y }, end:{ x:x2, y }, thickness:w, color: rgb(.4, .4, .4) });
+  return { doc, pg, t, linie, fb };
+}
+async function fgListePdf(a, g){
+  const { doc, t, linie, fb } = await fgPdfStart(); let y = 790;
+  t(SET.verein || 'Feuerwehrverein', 50, y, 10); y -= 26; t('Festgeld – Quittungsliste', 50, y, 18, fb); y -= 22;
+  t(`${a.anlass} · ${dDE(a.datum)} · ${fmt(g.satz)} € je Person`, 50, y, 12); y -= 30;
+  t(`Gruppenführer: ${g.gf}`, 50, y, 12, fb); y -= 22;
+  t(`Vorschuss erhalten: ${eur(g.mitgegeben)} am ${dDE(g.mitDatum)}`, 50, y); t('Unterschrift Gruppenführer:', 330, y, 10); linie(450, y - 2, 545); y -= 34;
+  t('Nr.', 50, y, 10, fb); t('Name', 80, y, 10, fb); t('Betrag', 330, y, 10, fb); t('Unterschrift', 400, y, 10, fb); y -= 6; linie(50, y, 545, 1); y -= 20;
+  const n = Math.max(10, Math.min(28, Math.ceil(g.mitgegeben / g.satz) + 2));
+  for(let i = 1; i <= n; i++){ t(String(i), 50, y); t(fmt(g.satz) + ' €', 330, y); linie(80, y - 4, 320); linie(400, y - 4, 545); y -= 22; }
+  y -= 10; t('Anzahl Teilnehmer: ______   × ' + fmt(g.satz) + ' € = __________ €', 50, y); y -= 26;
+  t('Zurückgegeben: __________ €   am __________', 50, y); y -= 30;
+  t('Unterschrift Gruppenführer:', 50, y, 10); linie(175, y - 2, 290); t('Unterschrift Kassier:', 330, y, 10); linie(430, y - 2, 545);
+  return doc.save();
+}
+async function fgBelegPdf(a, g, art){
+  const { doc, t, linie, fb } = await fgPdfStart(); let y = 790;
+  t(SET.verein || 'Feuerwehrverein', 50, y, 10); y -= 26;
+  t(art === 'mit' ? 'Eigenbeleg – Festgeld-Vorschuss' : 'Eigenbeleg – Festgeld-Abrechnung', 50, y, 18, fb); y -= 30;
+  const zeilen = [['Fest', `${a.anlass} (${dDE(a.datum)})`], ['Gruppenführer', g.gf], ['Festgeld je Person', fmt(g.satz) + ' €'], ['Vorschuss', `${eur(g.mitgegeben)} am ${dDE(g.mitDatum)} aus ${kontoName(a.konto)}`]];
+  if(art === 'zur') zeilen.push(['Zurückgegeben', `${eur(g.zurueck)} am ${dDE(g.zurDatum)}`], ['Verbraucht', eur(r2(g.mitgegeben - g.zurueck))], ['Teilnehmer laut Liste', `${g.personen} × ${fmt(g.satz)} € = ${eur(r2(g.personen * g.satz))}`]);
+  for(const [k, v] of zeilen){ t(k + ':', 50, y, 11, fb); t(v, 210, y); y -= 20; }
+  y -= 10; t(art === 'mit' ? 'Die Teilnehmer quittieren den Empfang auf der Quittungsliste. Die Abrechnung folgt nach dem Fest.' : 'Die unterschriebene Quittungsliste ist diesem Beleg beigefügt.', 50, y, 10); y -= 16;
+  t('Gebucht im ideellen Bereich, Kategorie „' + FG_KAT + '“. Erstellt mit der Vereinskasse am ' + dDE(today()) + '.', 50, y, 9); y -= 50;
+  t('Unterschrift Kassier:', 50, y, 10); linie(160, y - 2, 290); t('Unterschrift Gruppenführer:', 320, y, 10); linie(450, y - 2, 545);
+  return doc.save();
+}
+
+/* =====================================================================
    Belegansicht im Vollbild – wie in der App „Sanierungskosten“:
    Bilder und ALLE Seiten einer PDF (Safari zeigt in eingebetteten PDFs
    nur die erste Seite, in der Home-Bildschirm-App oft gar nichts).
@@ -2191,7 +2511,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.3 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.4 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
