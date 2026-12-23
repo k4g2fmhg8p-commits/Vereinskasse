@@ -1685,7 +1685,7 @@ VIEWS.pruefung = () => {
   let ein = 0, aus = 0; list.forEach(b => richtung(b) === 'E' ? ein += b.betrag : aus -= b.betrag);
   const st = b => b.pruefung?.status === 'ok' ? '<span class="tag t-ok">geprüft ✓</span>' : b.pruefung?.status === 'rueckfrage' ? `<span class="tag t-warn">Rückfrage</span>` : '<span class="tag t-gray">offen</span>';
   return `<div class="card" style="background:var(--ink);color:#fff;margin-bottom:12px"><div class="row jb wrap"><div><div class="lbl" style="color:#C9CED6">Prüfmodus · ansehen, abhaken, kommentieren</div><h1>Kassenprüfung ${y}</h1></div>
-      <div class="row wrap"><button class="btn" data-a="pruefProt">Prüfprotokoll drucken</button><button class="btn ok" data-a="pruefStart" ${list.length ? '' : 'disabled'}>Prüfen: weiter, weiter ›</button></div></div>
+      <div class="row wrap"><button class="btn" data-a="pruefProt">Prüfprotokoll drucken</button>${ok || rf ? '<button class="btn" data-a="pruefReset">Neu beginnen</button>' : ''}<button class="btn ok" data-a="pruefStart" ${list.length ? '' : 'disabled'}>Prüfen: weiter, weiter ›</button></div></div>
     <div class="bar" style="background:#3A4048;margin-top:12px"><i style="width:${pct}%;background:#3FB59F"></i></div><div class="small" style="margin-top:6px">${ok} von ${all.length} Umsätzen geprüft · ${rf} Rückfragen</div></div>
   <div class="stack"><div class="chips"><button class="chip ${!S.pruef.bereich?'on':''}" data-a="pfSet" data-k="bereich" data-v="">Alle Bereiche</button>${BEREICHE.map(B => `<button class="chip ${S.pruef.bereich===B.id?'on':''}" data-a="pfSet" data-k="bereich" data-v="${B.id}">${B.kurz}</button>`).join('')}</div>
     <div class="chips"><button class="chip ${!S.pruef.richtung?'on':''}" data-a="pfSet" data-k="richtung" data-v="">Einnahmen + Ausgaben</button><button class="chip ${S.pruef.richtung==='E'?'on':''}" data-a="pfSet" data-k="richtung" data-v="E">Nur Einnahmen</button><button class="chip ${S.pruef.richtung==='A'?'on':''}" data-a="pfSet" data-k="richtung" data-v="A">Nur Ausgaben</button>
@@ -1695,6 +1695,15 @@ VIEWS.pruefung = () => {
     <p class="xs mut">„Prüfen“ startet bei der ersten ungeprüften Buchung der Auswahl und geht alle nacheinander durch. Tastatur: ← zurück, → bzw. Enter = geprüft & weiter.</p></div>`;
 };
 VIEWS.pruefung.after = () => { if(S.pruefStep == null) fillThumbs(); else pruefStepFill(); };
+/* Prüfung von vorn: alle Prüfvermerke des Jahres löschen (im Änderungsprotokoll festgehalten) */
+A.pruefReset = async () => {
+  const y = jahr(), L = yearBuchungen(y).filter(b => b.pruefung?.status), ok = L.filter(b => b.pruefung.status === 'ok').length, rf = L.length - ok;
+  if(!L.length) return;
+  if(!confirm(`Kassenprüfung ${y} von vorn beginnen?\n\nDabei werden ${ok} Haken „geprüft“ und ${rf} Rückfragen mit ihren Anmerkungen gelöscht. Umsätze und Belege bleiben unverändert.\n\nTipp: Vorher das Prüfprotokoll drucken, wenn ihr den bisherigen Stand behalten wollt.`)) return;
+  for(const b of L){ b.pruefung = null; await save('buchungen', b); }
+  await logIt(`Kassenprüfung ${y} neu begonnen (${ok} geprüft und ${rf} Rückfragen zurückgesetzt)`, 'settings', 'main');
+  S.pruefStep = null; S.pruef = { bereich:'', richtung:'', status:'' }; toast('Prüfung beginnt von vorn'); rerender();
+};
 A.pfSet = el => { S.pruef[el.dataset.k] = el.dataset.v; rerender(); };
 A.pruefStart = () => { const L = pruefListe(); const i = L.findIndex(b => !b.pruefung?.status); S.pruefStep = i < 0 ? 0 : i; S.pruefDatei = 0; rerender(); window.scrollTo(0,0); };
 A.pruefAt = el => { S.pruefStep = +el.dataset.i; S.pruefDatei = 0; rerender(); window.scrollTo(0,0); };
@@ -3240,7 +3249,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.6 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.7 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
