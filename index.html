@@ -992,7 +992,7 @@ function belegRender(){
   const buch = D.buchungen.filter(b => b.belegIds?.includes(x.id));
   return { title: 'Beleg ' + esc(x.nr), wide: true, body: `<div class="g2" style="align-items:start">
     <div><div class="viewer${f ? ' tap' : ''}" id="viewer" ${f ? `data-a="datei" data-id="${f.fileId}" data-liste="${x.dateien.map(d => d.fileId).join(',')}" role="button" tabindex="0" aria-label="Beleg im Vollbild ansehen"` : ''}>${f ? '<span class="mut">Lädt …</span>' : `<div class="empty">${x.eigenbeleg ? 'Eigenbeleg ohne Datei' : 'Keine Datei'}</div>`}</div>
-      ${x.dateien?.length > 1 ? `<div class="row" style="justify-content:center;margin-top:8px">${x.dateien.map((d,i) => `<button class="chip ${i===F.idx?'on':''}" data-a="blIdx" data-i="${i}">Seite ${i+1}</button>`).join('')}</div>` : ''}
+      <div class="row" id="viewernav" style="justify-content:center;gap:12px;margin-top:8px"></div>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-a="blAdd">${ic('up',18)} Seite / Datei hinzufügen</button>${f ? `<button class="btn sm pri" data-a="datei" data-id="${f.fileId}" data-liste="${x.dateien.map(d => d.fileId).join(',')}">Beleg ansehen</button>` : ''}</div></div>
     <div class="stack">
       ${F.edit ? `<div class="card"><div class="fields"><label class="field"><span>Datum</span><input type="date" data-f="datum" value="${esc(F.datum)}"></label><label class="field"><span>Betrag</span><input inputmode="decimal" data-f="betrag" value="${esc(F.betrag)}"></label><label class="field"><span>Lieferant / Zahler</span><input data-f="partner" value="${esc(F.partner)}"></label><label class="field"><span>Text</span><input data-f="text" value="${esc(F.text)}"></label></div><div class="row" style="margin-top:10px;justify-content:flex-end"><button class="btn" data-a="blEdit">Abbrechen</button><button class="btn pri" data-a="blSave">Übernehmen</button></div></div>`
@@ -1006,7 +1006,8 @@ function bankKandidatenFor(x){
     .sort((a,b) => (Math.abs(Math.abs(a.betrag) - x.betrag) - Math.abs(Math.abs(b.betrag) - x.betrag)) || (Math.abs(new Date(a.datum) - new Date(x.datum)) - Math.abs(new Date(b.datum) - new Date(x.datum))));
 }
 async function belegViewerFill(){
-  const x = byId('belege', F.id); const f = x?.dateien?.[F.idx]; const v = document.getElementById('viewer'); if(!f || !v) return;
+  const x = byId('belege', F.id); if(x?.dateien?.length) return seitenViewer('viewer', x.dateien, x.betrag);
+  const f = x?.dateien?.[F.idx]; const v = document.getElementById('viewer'); if(!f || !v) return;
   const u = await fileUrl(f.fileId); if(!u){ v.innerHTML = '<div class="empty">Datei fehlt</div>'; return; }
   if(/^image\//.test(f.type)){ v.innerHTML = `<img src="${u}" alt="Beleg ${esc(x.nr)}">`; return; }
   const r = await pdfVorschau(f.fileId, 900); const v2 = document.getElementById('viewer'); if(!v2) return;
@@ -1718,7 +1719,7 @@ function pruefStepView(){
   return `<div class="card" style="background:var(--ink);color:#fff;padding:12px 16px"><div class="row jb"><button class="btn sm" data-a="pruefExit">‹ Liste</button><h2>Umsatz ${S.pruefStep + 1} von ${L.length}</h2><span class="small">${done} geprüft</span></div><div class="bar" style="background:#3A4048;margin-top:10px"><i style="width:${Math.round(done / L.length * 100)}%;background:#3FB59F"></i></div></div>
   <div class="g2" style="margin-top:12px;align-items:start">
     <div><div class="viewer${cur?.f ? ' tap' : ''}" id="pviewer" ${cur?.f ? `data-a="datei" data-id="${cur.f.fileId}" data-liste="${files.filter(z => z.f).map(z => z.f.fileId).join(',')}" role="button" tabindex="0" aria-label="Beleg im Vollbild ansehen"` : ''}>${cur?.f ? '<span class="mut">Lädt …</span>' : `<div class="empty">${cur ? (cur.x.zaehlprotokoll ? 'Zählprotokoll (Eigenbeleg):<br>Wechselgeld ' + eur(cur.x.zaehlprotokoll.anfang) + ' · gezählt ' + eur(cur.x.zaehlprotokoll.ende) : 'Eigenbeleg ohne Datei') : (b.keinBeleg ? 'Kein Beleg nötig (' + esc(katOf(b)?.name || 'markiert') + ')' : '<b style="color:var(--red)">Kein Beleg vorhanden</b>')}</div>`}</div>
-      ${files.length > 1 ? `<div class="row" style="justify-content:center;margin-top:8px">${files.map((_,i) => `<button class="chip ${i===S.pruefDatei?'on':''}" data-a="pfDatei" data-i="${i}">${i+1}</button>`).join('')}</div>` : ''}</div>
+      <div class="row" id="pviewernav" style="justify-content:center;gap:12px;margin-top:8px"></div></div>
     <div class="stack"><div class="card"><div class="row jb"><div><div class="lbl">${esc(b.unr || 'noch ohne Umsatznummer')} · ${esc(kontoName(b.konto))}</div><h2>${esc(b.partner || b.text || '')}</h2></div><div class="big ${b.betrag>=0?'pos':''}">${sgn(b.betrag)} €</div></div>
       <div class="g2 small" style="margin-top:10px"><div><div class="lbl">Datum</div><b>${dDE(b.datum)}</b></div><div><div class="lbl">Bereich</div>${berTag(bereichOf(b))}</div>
         <div><div class="lbl">Kategorie / Fest</div><b>${esc(katOf(b)?.name || '–')}${b.festId ? ' · ' + esc(byId('feste', b.festId)?.kuerzel || '') : ''}</b></div><div><div class="lbl">Beleg</div><b>${esc((b.belegIds||[]).map(id => byId('belege', id)?.nr).join(', ') || '–')}</b></div>
@@ -1732,6 +1733,7 @@ function pruefStepView(){
 async function pruefStepFill(){
   const L = pruefListe(), b = L[S.pruefStep]; if(!b) return;
   const files = (b.belegIds || []).flatMap(id => { const x = byId('belege', id); return x ? (x.dateien?.length ? x.dateien.map(f => ({ x, f })) : [{ x, f:null }]) : []; });
+  const alle = files.filter(z => z.f).map(z => z.f); if(alle.length) return seitenViewer('pviewer', alle, Math.abs(b.betrag));
   const cur = files[S.pruefDatei], v = document.getElementById('pviewer'); if(!cur?.f || !v) return;
   const u = await fileUrl(cur.f.fileId); if(!u){ v.innerHTML = '<div class="empty">Datei fehlt</div>'; return; }
   if(/^image\//.test(cur.f.type)){ v.innerHTML = `<img src="${u}" alt="Beleg">`; return; }
@@ -3138,8 +3140,8 @@ async function pdfOeffnen(data){
 }
 
 /* Einstieg: data-a="datei" data-id="<fileId>" und optional data-liste="id1,id2,…" (mehrere Dateien eines Belegs) */
-A.datei = el => belegAnsicht((el.dataset.liste || el.dataset.id).split(','), el.dataset.id);
-async function belegAnsicht(ids, start){
+A.datei = el => belegAnsicht((el.dataset.liste || el.dataset.id).split(','), el.dataset.id, +el.dataset.seite || 1);
+async function belegAnsicht(ids, start, startSeite = 1){
   ids = ids.filter(Boolean); const i = Math.max(0, ids.indexOf(start)); const id = ids[i] || ids[0];
   const f = await store.getFile(id); if(!f) throw new Error('Die Belegdatei ist auf diesem Gerät nicht vorhanden.');
   vwZu(); const v = document.getElementById('vw'), bild = /^image/.test(f.type), lauf = VW = { zoom:1, seiten:[], ids, i };
@@ -3158,7 +3160,9 @@ async function belegAnsicht(ids, start){
     lauf.io = new IntersectionObserver(es => { for(const e of es){ const s = lauf.seiten.find(s => s.d === e.target); s.sichtbar = e.isIntersecting; if(s.sichtbar) zeichne(lauf, doc, s); else { s.d.replaceChildren(); s.breite = 0; } } }, { root:vb, rootMargin:'100% 0px' });
     lauf.neu = () => lauf.seiten.filter(s => s.sichtbar).forEach(s => zeichne(lauf, doc, s)); lauf.seiten.forEach(s => lauf.io.observe(s.d));
     const zeige = () => { const m = vb.getBoundingClientRect(), mitte = m.top + m.height / 2, s = lauf.seiten.find(s => s.d.getBoundingClientRect().bottom >= mitte) || lauf.seiten.at(-1), t = document.getElementById('vseite'); if(t) t.textContent = `Seite ${s.n} von ${doc.numPages}`; };
-    vb.addEventListener('scroll', zeige, { passive:true }); zeige();
+    vb.addEventListener('scroll', zeige, { passive:true });
+    if(startSeite > 1 && lauf.seiten[startSeite - 1]) vb.scrollTop = lauf.seiten[startSeite - 1].d.offsetTop - 8;
+    zeige();
   } catch(e){
     if(VW !== lauf) return; console.warn(e);
     if(e.name === 'PasswordException'){ vs.innerHTML = '<div class="vinfo">Diese PDF ist mit einem Passwort geschützt. Über „Teilen“ kannst du sie in einer anderen App öffnen.</div>'; return; }
@@ -3202,6 +3206,74 @@ function pdfVorschau(fileId, breite = 600){
   })();
   vorschauCache.set(key, p); return p;
 }
+
+/* =====================================================================
+   Seiten-Ansicht im Beleg und in der Kassenprüfung: alle Seiten aller
+   Dateien eines Belegs, mit ‹ › blättern. Start auf der Seite, auf der
+   der Betrag steht (letzte Fundstelle, meist die Summe), sonst Seite 1.
+   ===================================================================== */
+const pdfDocs = new Map();
+function pdfDoc(fileId){
+  if(!pdfDocs.has(fileId)){
+    pdfDocs.set(fileId, (async () => { const f = await store.getFile(fileId); if(!f) throw new Error('Datei fehlt'); return (await pdfOeffnen(f.data)).promise; })().catch(e => { pdfDocs.delete(fileId); throw e; }));
+    if(pdfDocs.size > 8){ const [k, p] = pdfDocs.entries().next().value; pdfDocs.delete(k); p.then(d => d.destroy?.()).catch(() => {}); }
+  }
+  return pdfDocs.get(fileId);
+}
+const seitenBilder = new Map();
+function pdfSeiteBild(fileId, n, breite = 900){
+  const key = fileId + '#' + n + '@' + breite; if(seitenBilder.has(key)) return seitenBilder.get(key);
+  const p = (async () => { try { const doc = await pdfDoc(fileId), s = await doc.getPage(n), v0 = s.getViewport({ scale:1 }), vp = s.getViewport({ scale: breite / v0.width });
+    const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+    await s.render({ canvas:c, canvasContext:c.getContext('2d'), viewport:vp }).promise; return c.toDataURL('image/jpeg', .82);
+  } catch(e){ console.warn('Seite', e); seitenBilder.delete(key); return null; } })();
+  seitenBilder.set(key, p); if(seitenBilder.size > 40) seitenBilder.delete(seitenBilder.keys().next().value);
+  return p;
+}
+async function betragSeite(doc, betrag){
+  if(!(betrag > 0)) return 0;
+  const a = Math.abs(betrag), muster = [...new Set([fmt(a), fmt(a).replace(/\./g, ''), a.toFixed(2), a.toFixed(2).replace('.', ',')])];
+  let treffer = 0;
+  for(let n = 1; n <= Math.min(doc.numPages, 40); n++){
+    try { const t = (await (await doc.getPage(n)).getTextContent()).items.map(i => i.str).join(' ');
+      const kompakt = t.replace(/\s+/g, '');
+      if(muster.some(m => t.includes(m) || kompakt.includes(m))) treffer = n; } catch(_){}
+  }
+  return treffer;
+}
+const SV = {};
+async function seitenViewer(elId, dateien, betrag){
+  const el = document.getElementById(elId); if(!el || !dateien?.length) return;
+  const key = dateien.map(d => d.fileId).join(',') + '|' + betrag;
+  let st = SV[elId];
+  if(!st || st.key !== key){
+    st = SV[elId] = { key, seiten:[], i:0, betragI:-1 };
+    for(const d of dateien){
+      if(/pdf/.test(d.type)){
+        try { const doc = await pdfDoc(d.fileId), anf = st.seiten.length; for(let n = 1; n <= doc.numPages; n++) st.seiten.push({ d, n, pdf:true });
+          if(st.betragI < 0){ const s = await betragSeite(doc, betrag); if(s) st.betragI = anf + s - 1; } }
+        catch(e){ st.seiten.push({ d, n:1, pdf:true, fehler:true }); }
+      } else st.seiten.push({ d, n:1 });
+    }
+    if(SV[elId] !== st) return;
+    st.i = Math.max(0, st.betragI);
+  }
+  return svZeigen(elId);
+}
+async function svZeigen(elId){
+  const st = SV[elId], el = document.getElementById(elId); if(!st || !el) return;
+  const s = st.seiten[st.i]; if(!s) return;
+  el.dataset.id = s.d.fileId; el.dataset.seite = s.n; el.dataset.liste = [...new Set(st.seiten.map(x => x.d.fileId))].join(',');
+  const nav = document.getElementById(elId + 'nav');
+  if(nav) nav.innerHTML = st.seiten.length > 1 ? `<button class="btn sm" data-a="svBlaettern" data-el="${elId}" data-v="-1" ${st.i ? '' : 'disabled'} aria-label="Vorherige Seite">‹</button><span class="small">Seite ${st.i + 1} von ${st.seiten.length}${st.i === st.betragI ? ' · Betrag gefunden' : ''}</span><button class="btn sm" data-a="svBlaettern" data-el="${elId}" data-v="1" ${st.i < st.seiten.length - 1 ? '' : 'disabled'} aria-label="Nächste Seite">›</button>` : '';
+  const i = st.i;
+  if(!s.pdf){ const u = await fileUrl(s.d.fileId); if(SV[elId] === st && st.i === i) el.innerHTML = u ? `<img src="${u}" alt="Beleg, Seite ${i + 1}">` : '<div class="empty">Datei fehlt</div>'; return; }
+  if(s.fehler){ const u = await fileUrl(s.d.fileId); el.innerHTML = u ? `<iframe src="${u}" title="Beleg"></iframe>` : '<div class="empty">Datei fehlt</div>'; return; }
+  const url = await pdfSeiteBild(s.d.fileId, s.n);
+  if(SV[elId] !== st || st.i !== i || !document.getElementById(elId)) return;
+  el.innerHTML = url ? `<img class="pv" src="${url}" alt="Beleg, Seite ${i + 1}">` : `<iframe src="${await fileUrl(s.d.fileId)}" title="Beleg"></iframe>`;
+}
+A.svBlaettern = el => { const st = SV[el.dataset.el]; if(!st) return; st.i = Math.max(0, Math.min(st.seiten.length - 1, st.i + +el.dataset.v)); svZeigen(el.dataset.el); };
 
 /* =====================================================================
    Einstellungen, Datensicherung, Start
@@ -3249,7 +3321,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.7 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.8 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
