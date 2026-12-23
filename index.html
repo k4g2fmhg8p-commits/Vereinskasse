@@ -940,7 +940,7 @@ function buchungRender(){
         <div class="list" style="margin-top:8px;border:1px solid var(--line)">${freie.slice(0, F.belMehr ? 60 : 6).map(x => { const d = r2(x.betrag - Math.abs(b.betrag)), t = Math.round(Math.abs(new Date(x.datum) - new Date(b.datum)) / 864e5);
           return `<div class="li" style="cursor:default;align-items:flex-start">${thumb(x.dateien?.[0], x.dateien)}<div class="main"><div class="t1">${esc(x.partner || '(ohne Name)')}</div><div class="t2">${esc(x.nr)} · ${dDE(x.datum)}</div>${x.text ? `<div class="small" style="margin-top:3px;white-space:normal">${esc(x.text)}</div>` : ''}<div class="t3">${Math.abs(d) < 0.01 ? '<span class="tag t-ok">Betrag passt</span>' : `<span class="tag t-warn">${d > 0 ? fmt(d) + ' € mehr' : fmt(-d) + ' € weniger'}</span>`}${t <= 3 ? '<span class="tag t-ok">Datum passt</span>' : `<span class="tag t-gray">${t} Tage Abstand</span>`}${nameGleich(x.partner || '', b.partner || '') ? '<span class="tag t-ok">Name passt</span>' : ''}</div></div><div class="amt">${eur(x.betrag)}</div><button class="btn sm pri" data-a="bzVerknId" data-id="${x.id}">Zuordnen</button></div>`; }).join('')}</div>
         ${freie.length > (F.belMehr ? 60 : 6) ? `<button class="btn sm ghost" style="margin-top:6px" data-a="bzBelMehr">Weitere zeigen</button>` : ''}</details>` : ''}
-      ${b.betrag > 0 && !b.storniertDurch && !b.stornoVon ? (z => z ? `<p class="small" style="margin:10px 0 0">Spendenbescheinigung <button class="btn sm" data-a="zbOpen" data-id="${z.id}">${esc(z.nr)}</button></p>` : `<button class="btn sm" style="margin-top:10px" data-a="zbAusUmsatz" data-id="${b.id}">Spendenbescheinigung erstellen</button>`)(zbZu(b)) : ''}
+      ${b.betrag > 0 && !b.storniertDurch && !b.stornoVon ? (z => z ? `<p class="small" style="margin:10px 0 0">Spendenbescheinigung <button class="btn sm" data-a="zbOpen" data-id="${z.id}">${esc(z.nr)}</button></p>` : b.keineZb ? `<p class="small" style="margin:10px 0 0">Als „keine Spendenbescheinigung nötig“ markiert. <button class="btn sm" data-a="zbDoch" data-id="${b.id}">Doch Bescheinigung</button></p>` : `<button class="btn sm" style="margin-top:10px" data-a="zbAusUmsatz" data-id="${b.id}">Spendenbescheinigung erstellen</button>`)(zbZu(b)) : ''}
       ${gesperrt ? '' : `<label class="row small" style="margin-top:12px;color:var(--ink)"><input type="checkbox" data-f="keinBeleg" ${F.keinBeleg?'checked':''}> Kein Beleg nötig (z. B. Mitgliedsbeitrag, Bankgebühr, Geldtransit)</label>
       <label class="field" style="margin-top:8px"><span>Notiz</span><input data-f="notiz" value="${esc(F.notiz)}"></label>`}
     </div>
@@ -2427,6 +2427,10 @@ function vereinsdatenKarte(){
   return `<div class="card"><h2>Vereinsdaten für Rechnungen und Spendenbescheinigungen</h2>
     <p class="small mut" style="margin:4px 0 10px">Diese Angaben stehen auf jeder Rechnung und jeder Zuwendungsbestätigung. Bitte genau so eintragen wie im Freistellungsbescheid.</p>
     <div class="fields">${VD_FELDER.map(f => feld(f)).join('')}</div>
+    <h3 style="margin:14px 0 6px">Logo</h3>
+    <div class="row wrap" style="gap:12px;align-items:center">${v.logoId ? `<div class="thumb" data-thumb="${v.logoId}" data-type="${esc(v.logoTyp || 'image/png')}" style="width:120px;height:60px;background-size:contain;background-repeat:no-repeat;background-position:center"></div>` : '<span class="small mut">Noch kein Logo. Es erscheint oben auf Rechnungen und Spendenbescheinigungen.</span>'}
+      <button class="btn sm" data-a="vdLogo">${v.logoId ? 'Logo ersetzen' : 'Logo hochladen'}</button>${v.logoId ? '<button class="btn sm ghost" data-a="vdLogoWeg">Entfernen</button>' : ''}</div>
+    <p class="xs mut" style="margin:6px 0 0">PNG oder JPG, am besten mit transparentem oder weißem Hintergrund.</p>
     <h3 style="margin:14px 0 6px">Gemeinnützigkeit (für Zuwendungsbestätigungen)</h3>
     <div class="fields">
       <label class="field"><span>Art des Bescheids</span><select data-vd="bescheidArt">${opt('frei','Freistellungsbescheid / Anlage zum KSt-Bescheid',v.bescheidArt || 'frei')}${opt('60a','Feststellung nach § 60a AO (neu gegründet)',v.bescheidArt)}</select></label>
@@ -2448,6 +2452,28 @@ A.vdSave = async () => {
   if(v.name){ SET.verein = v.name; } delete v.name;
   SET.vereinsdaten = v; await saveSettings(); await logIt('Vereinsdaten geändert', 'settings', 'main'); toast('Vereinsdaten gespeichert'); rerender();
 };
+
+/* ---------- Logo ---------- */
+A.vdLogo = async () => {
+  const [datei] = await pickFiles('image/png,image/jpeg', false); if(!datei) return;
+  if(!/^image\/(png|jpeg)$/.test(datei.type)) return alert('Bitte eine PNG- oder JPG-Datei wählen.');
+  const buf = await datei.arrayBuffer(), id = uid();
+  await store.putFile({ id, name: datei.name, type: datei.type, size: buf.byteLength, data: buf, createdAt: nowIso() });
+  const v = { ...(SET.vereinsdaten || {}) }, alt = v.logoId; v.logoId = id; v.logoTyp = datei.type;
+  SET.vereinsdaten = v; await saveSettings(); await logIt('Vereinslogo hochgeladen', 'settings', 'main');
+  if(alt) try { await store.delFile(alt); } catch(_){}
+  toast('Logo gespeichert'); rerender();
+};
+A.vdLogoWeg = async () => { if(!confirm('Logo entfernen?')) return; const v = { ...(SET.vereinsdaten || {}) }, alt = v.logoId; delete v.logoId; delete v.logoTyp; SET.vereinsdaten = v; await saveSettings(); if(alt) try { await store.delFile(alt); } catch(_){} rerender(); };
+/* Logo in eine PDF zeichnen: rechts oben, max. Breite/Höhe in Punkt; liefert die gezeichnete Höhe */
+async function pdfLogo(doc, pg, rechts, oben, maxB, maxH){
+  const v = vd(); if(!v.logoId) return 0;
+  try { const f = await store.getFile(v.logoId); if(!f) return 0;
+    const img = /png/.test(f.type) ? await doc.embedPng(f.data) : await doc.embedJpg(f.data);
+    const s = Math.min(maxB / img.width, maxH / img.height), w = img.width * s, h = img.height * s;
+    pg.drawImage(img, { x: rechts - w, y: oben - h, width: w, height: h }); return h;
+  } catch(e){ console.warn('Logo', e); return 0; }
+}
 
 /* ---------- Betrag in Worten (für Zuwendungsbestätigungen) ---------- */
 function zahlWort(n){
@@ -2776,6 +2802,7 @@ async function rePdf(r, xml, profil){
     zeilen.forEach((z, i) => t(z, mm(25), mm(20) - i * 10, 7.5, f, grau));
   };
   /* Kopf: Absenderzeile im Fenster, Empfänger, Infoblock rechts */
+  await pdfLogo(doc, pg, 595.28 - mm(20), 841.89 - mm(12), mm(50), mm(25));
   t(v.name, mm(25), 841.89 - mm(20), 14, fb);
   t([v.strasse, `${v.plz} ${v.ort}`].join(' · '), mm(25), 841.89 - mm(26), 9, f, grau);
   t(`${v.name} · ${v.strasse} · ${v.plz} ${v.ort}`, mm(25), 841.89 - mm(48), 7, f, grau);
@@ -2949,6 +2976,8 @@ function spendenView(tabs){
     ${offen.length ? `<div class="list" style="border:1px solid var(--line)">${offen.map(b => { const s = spenderVorschlag(b);
       return `<div class="li" style="cursor:default"><div class="main"><div class="t1">${esc(s.name || '(ohne Name)')}</div><div class="t2">${dDE(b.datum)} · ${esc(kontoName(b.konto))}${b.text ? ' · ' + esc(b.text.slice(0, 60)) : ''}</div><div class="t3">${s.strasse && s.plz ? `<span class="tag t-ok">Anschrift erkannt (${esc(s.quelle)})</span>` : '<span class="tag t-warn">Anschrift fehlt</span>'}${b.betrag <= 300 ? '<span class="tag t-gray">bis 300 €: Kontoauszug reicht dem Spender</span>' : ''}</div></div><div class="amt">${eur(b.betrag)}</div>
         <div class="row wrap" style="gap:6px"><button class="btn sm pri" data-a="zbAusUmsatz" data-id="${b.id}" ${fehlt.length || !g.ok ? 'disabled' : ''}>Bescheinigung</button><button class="btn sm ghost" data-a="zbKeine" data-id="${b.id}" title="Keine Bescheinigung nötig">Keine nötig</button></div></div>`; }).join('')}</div>` : '<p class="small mut">Alle Spenden haben eine Bescheinigung.</p>'}</div>
+  ${(K => K.length ? `<div class="card"><h3>Als „keine Bescheinigung nötig“ markiert</h3><p class="small mut" style="margin:4px 0 10px">Aus Versehen markiert? Mit „Doch Bescheinigung“ kommt die Spende zurück in die Liste oben.</p>
+    <div class="list" style="border:1px solid var(--line)">${K.map(b => `<div class="li" style="cursor:default"><div class="main"><div class="t1">${esc(spenderName(b.partner) || '(ohne Name)')}</div><div class="t2">${dDE(b.datum)} · ${esc(kontoName(b.konto))}${b.text ? ' · ' + esc(b.text.slice(0, 60)) : ''}</div></div><div class="amt">${eur(b.betrag)}</div><button class="btn sm" data-a="zbDoch" data-id="${b.id}">Doch Bescheinigung</button></div>`).join('')}</div></div>` : '')(D.buchungen.filter(b => (b.datum || '').startsWith(y) && b.keineZb && !zbZu(b)).sort((a, b) => b.datum.localeCompare(a.datum)))}
   <div class="card"><h3>Ausgestellt ${y}</h3>
     ${L.length ? `<div class="list" style="border:1px solid var(--line);margin-top:8px">${L.map(z => `<div class="li" data-a="zbOpen" data-id="${z.id}"><div class="main"><div class="t1">${esc(z.spender.name)}</div><div class="t2">${esc(z.nr)} · Zuwendung vom ${dDE(z.tag)} · ${z.art === 'mitglied' ? 'Mitgliedsbeitrag' : 'Geldzuwendung'}</div>${z.status === 'ungueltig' ? '<div class="t3"><span class="tag t-bad">ungültig</span></div>' : ''}</div><div class="amt">${eur(z.betrag)}</div></div>`).join('')}</div>` : '<p class="small mut">Noch keine.</p>'}</div>
   <details class="card"><summary style="cursor:pointer"><b>Wichtig zur Spendenbescheinigung</b></summary><ul class="small" style="margin:8px 0 0;padding-left:20px">
@@ -2958,6 +2987,7 @@ function spendenView(tabs){
     <li>Bis 300 € je Spende reicht dem Spender für das Finanzamt der Kontoauszug zusammen mit einem Beleg des Vereins (vereinfachter Nachweis). Auf Wunsch gibt es trotzdem eine Bescheinigung.</li>
     <li>Für jede Zuwendung nur eine Bescheinigung. Die App sperrt deshalb Doppelte.</li></ul></details>`;
 }
+A.zbDoch = async el => { const b = byId('buchungen', el.dataset.id); delete b.keineZb; await save('buchungen', b, 'Spende wieder für Bescheinigung vorgemerkt'); toast('Spende steht wieder in der Liste'); if(M){ drawModal(); rerenderBehind(); } else rerender(); };
 A.zbKeine = async el => { const b = byId('buchungen', el.dataset.id); if(!confirm('Für diese Spende keine Bescheinigung ausstellen (z. B. bis 300 € oder anonym)?')) return; b.keineZb = true; await save('buchungen', b, 'Spende ohne Bescheinigung markiert'); rerender(); };
 
 /* ---------- Formular ---------- */
@@ -2969,7 +2999,7 @@ function zbForm(z){
   openModal({ render: () => { const b = F.buchungId && byId('buchungen', F.buchungId), v = vd();
     return { title:'Spendenbescheinigung', body:`<div class="stack">
       ${b ? `<div class="card small" style="background:var(--bg)">Umsatz: ${dDE(b.datum)} · ${esc(b.partner || '')} · <b>${eur(b.betrag)}</b>${b.text ? `<div class="mut" style="margin-top:4px">${esc(b.bankText || b.text)}</div>` : ''}</div>` : ''}
-      <div class="card"><h3>Name und Anschrift des Zuwendenden</h3>${F.quelle ? `<p class="xs mut" style="margin:4px 0 0">Vorgeschlagen aus: ${esc(F.quelle)} – bitte prüfen.</p>` : ''}
+      <div class="card"><h3>Name und Anschrift des Zuwendenden</h3><p class="xs mut" style="margin:4px 0 0">Die Anschrift ist freiwillig. Fehlt sie, bleibt das Feld zum handschriftlichen Ergänzen frei.</p>${F.quelle ? `<p class="xs mut" style="margin:4px 0 0">Vorgeschlagen aus: ${esc(F.quelle)} – bitte prüfen.</p>` : ''}
         <div class="fields" style="margin-top:8px"><label class="field" style="grid-column:1/-1"><span>Name</span><input data-zs="name" value="${esc(F.spender.name)}"></label>
         <label class="field" style="grid-column:1/-1"><span>Straße und Hausnummer</span><input data-zs="strasse" value="${esc(F.spender.strasse)}"></label>
         <label class="field"><span>PLZ</span><input data-zs="plz" value="${esc(F.spender.plz)}"></label><label class="field"><span>Ort</span><input data-zs="ort" value="${esc(F.spender.ort)}"></label></div></div>
@@ -2986,7 +3016,10 @@ document.addEventListener('input', e => { const el = e.target; if(F?._zb && el.d
 A.zbErstellen = async () => {
   const s = F.spender, betrag = r2(parseNum(F.betrag)), g = bescheidGueltig(F.datum);
   for(const k of ['name','strasse','plz','ort']) s[k] = String(s[k] || '').trim();
-  if(!s.name || !s.strasse || !s.plz || !s.ort) return alert('Bitte Name und vollständige Anschrift des Zuwendenden eintragen.');
+  if(!s.name) return alert('Bitte den Namen des Zuwendenden eintragen.');
+  const ohneAdr = !s.strasse && !s.plz && !s.ort;
+  if(!ohneAdr && (!s.strasse || !s.plz || !s.ort) && !confirm('Die Anschrift ist unvollständig. Trotzdem so erstellen? Fehlendes kannst du handschriftlich ergänzen.')) return;
+  if(ohneAdr && !confirm('Ohne Anschrift erstellen? Das Feld bleibt frei zum handschriftlichen Ergänzen. Du kannst die Anschrift auch später in der App nachtragen.')) return;
   if(!(betrag > 0)) return alert('Bitte den Betrag prüfen.');
   if(!g.ok) return alert(g.text);
   if(F.buchungId && zbZu(byId('buchungen', F.buchungId))) return alert('Für diesen Umsatz gibt es schon eine Bescheinigung.');
@@ -3009,10 +3042,22 @@ A.zbErstellen = async () => {
 /* ---------- Ansicht einer Bescheinigung ---------- */
 A.zbOpen = el => { closeModal(true); zbAnsicht(el.dataset.id); };
 function zbAnsicht(id){ F = { id }; openModal({ render: () => { const z = byId('zuwendungen', F.id), f = z.dateien?.[0];
-  return { title:'Bescheinigung ' + esc(z.nr), body:`<div class="stack"><div class="card"><div class="lbl">${dDE(z.datum)}</div><h2>${esc(z.spender.name)}</h2><p class="small" style="margin:6px 0 0">${esc(z.spender.strasse)}, ${esc(z.spender.plz)} ${esc(z.spender.ort)}</p><p style="margin:10px 0 0"><b>${eur(z.betrag)}</b> · ${z.art === 'mitglied' ? 'Mitgliedsbeitrag' : 'Geldzuwendung'} vom ${dDE(z.tag)}</p>${z.status === 'ungueltig' ? '<div class="note bad small" style="margin-top:8px">Als ungültig markiert.</div>' : ''}</div>
+  return { title:'Bescheinigung ' + esc(z.nr), body:`<div class="stack"><div class="card"><div class="lbl">${dDE(z.datum)}</div><h2>${esc(z.spender.name)}</h2>${z.spender.strasse || z.spender.ort ? `<p class="small" style="margin:6px 0 0">${esc([z.spender.strasse, [z.spender.plz, z.spender.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '))}</p>` : '<p class="small" style="margin:6px 0 0"><span class="tag t-warn">ohne Anschrift erstellt</span></p>'}${z.status !== 'ungueltig' ? `<button class="btn sm" style="margin-top:8px" data-a="zbAdresse">${z.spender.strasse || z.spender.ort ? 'Anschrift ändern' : 'Anschrift nachtragen'}</button>` : ''}<p style="margin:10px 0 0"><b>${eur(z.betrag)}</b> · ${z.art === 'mitglied' ? 'Mitgliedsbeitrag' : 'Geldzuwendung'} vom ${dDE(z.tag)}</p>${z.status === 'ungueltig' ? '<div class="note bad small" style="margin-top:8px">Als ungültig markiert.</div>' : ''}</div>
     <div class="row wrap">${f ? `<button class="btn pri" data-a="datei" data-id="${f.fileId}">Ansehen und drucken</button><button class="btn" data-a="vwTeilen" data-id="${f.fileId}">Teilen</button>` : ''}</div>
     <p class="xs mut">Ausdrucken, unterschreiben und dem Spender geben. Das Doppel liegt als Beleg beim Umsatz.</p></div>`,
     foot:`${z.status !== 'ungueltig' ? '<button class="btn" data-a="zbUngueltig">Als ungültig markieren</button>' : ''}<button class="btn" data-a="closeModal">Schließen</button>` }; } }); }
+/* Anschrift nachtragen: PDF und Doppel mit derselben Nummer neu erzeugen */
+A.zbAdresse = () => { const z = byId('zuwendungen', F.id); F = { id:z.id, spender:{ ...z.spender }, _zb:true, _adr:true };
+  openModal({ render: () => ({ title:'Anschrift ' + esc(z.nr), body:`<div class="card"><div class="fields"><label class="field" style="grid-column:1/-1"><span>Straße und Hausnummer</span><input data-zs="strasse" value="${esc(F.spender.strasse)}"></label><label class="field"><span>PLZ</span><input data-zs="plz" value="${esc(F.spender.plz)}"></label><label class="field"><span>Ort</span><input data-zs="ort" value="${esc(F.spender.ort)}"></label></div>
+    <p class="xs mut" style="margin:8px 0 0">Die Bescheinigung behält ihre Nummer und ihr Datum. Die PDF und das Doppel beim Umsatz werden mit Anschrift neu erzeugt. Hast du dem Spender schon ein Exemplar gegeben, ergänze die Anschrift dort von Hand gleich.</p></div>`,
+    foot:`<button class="btn" data-a="zbAdrZurueck">Abbrechen</button><button class="btn pri" data-a="zbAdrSichern">Speichern</button>` }) }); };
+A.zbAdrZurueck = async () => { const id = F.id; await closeModal(true); zbAnsicht(id); };
+A.zbAdrSichern = async () => { const z = byId('zuwendungen', F.id); for(const k of ['strasse','plz','ort']) z.spender[k] = String(F.spender[k] || '').trim();
+  const alt = z.dateien?.[0], { bytes, pdfa } = await zbPdf(z); z.pdfa = pdfa;
+  z.dateien = [await storeFile(new File([bytes], `Zuwendungsbestaetigung ${z.nr}.pdf`, { type:'application/pdf' }))];
+  const bel = byId('belege', z.belegId); if(bel){ bel.dateien = z.dateien; await save('belege', bel); }
+  await save('zuwendungen', z, 'Anschrift in Zuwendungsbestätigung ' + z.nr + ' nachgetragen'); if(alt) try { await store.delFile(alt.fileId); } catch(_){}
+  await closeModal(true); rerender(); zbAnsicht(z.id); toast('Anschrift nachgetragen'); };
 A.zbUngueltig = async () => { const z = byId('zuwendungen', F.id); if(!confirm(`Bescheinigung ${z.nr} als ungültig markieren? Sie bleibt zur Nachweisführung gespeichert; danach kannst du eine neue erstellen. Fordere die alte beim Spender zurück.`)) return; z.status = 'ungueltig'; await save('zuwendungen', z, 'Zuwendungsbestätigung ' + z.nr + ' ungültig'); drawModal(); rerenderBehind(); };
 
 /* ---------- PDF nach amtlichem Muster ---------- */
@@ -3027,6 +3072,7 @@ async function zbPdf(z){
   const kreuz = (x, yy, an) => { box(x, yy, 9, 9); if(an){ pg.drawLine({ start:{ x:x + 1.5, y:yy + 1.5 }, end:{ x:x + 7.5, y:yy + 7.5 }, thickness:1, color:schwarz }); pg.drawLine({ start:{ x:x + 1.5, y:yy + 7.5 }, end:{ x:x + 7.5, y:yy + 1.5 }, thickness:1, color:schwarz }); } };
   const zweck = String(v.zweck || '').replace(/^\s*Förderung\s+/i, '').trim();
   /* Aussteller */
+  const logoH = await pdfLogo(doc, pg, R, 841.89 - mm(8), mm(40), mm(18)); if(logoH) y = 841.89 - mm(8) - logoH - 10;
   t('Aussteller (Bezeichnung und Anschrift der steuerbegünstigten Einrichtung)', L, y, 7.5, f, grau); y -= 6;
   box(L, y - 36, B, 36); t(v.name, L + 6, y - 14, 10.5, fb); t(`${v.strasse}, ${v.plz} ${v.ort}`, L + 6, y - 28, 10); y -= 56;
   /* Titel */
@@ -3034,7 +3080,7 @@ async function zbPdf(z){
   absatz('im Sinne des § 10b des Einkommensteuergesetzes an eine der in § 5 Abs. 1 Nr. 9 des Körperschaftsteuergesetzes bezeichneten Körperschaften, Personenvereinigungen oder Vermögensmassen', 9.5, f, 10);
   /* Zuwendender */
   t('Name und Anschrift des Zuwendenden:', L, y, 8, f, grau); y -= 6;
-  box(L, y - 36, B, 36); t(z.spender.name, L + 6, y - 14, 10.5); t(`${z.spender.strasse}, ${z.spender.plz} ${z.spender.ort}`, L + 6, y - 28, 10.5); y -= 52;
+  box(L, y - 36, B, 36); t(z.spender.name, L + 6, y - 14, 10.5); { const adr = [z.spender.strasse, [z.spender.plz, z.spender.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '); if(adr) t(adr, L + 6, y - 28, 10.5); } y -= 52;
   /* Betrag */
   const c1 = L, c2 = L + B * .34, c3 = L + B * .78;
   t('Betrag der Zuwendung - in Ziffern -', c1, y, 8, f, grau); t('- in Buchstaben -', c2, y, 8, f, grau); t('Tag der Zuwendung:', c3, y, 8, f, grau); y -= 6;
@@ -3194,7 +3240,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.5 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.6 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
