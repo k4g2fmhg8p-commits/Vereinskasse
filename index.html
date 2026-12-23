@@ -686,7 +686,10 @@ function download(blob, name){
   setTimeout(() => { URL.revokeObjectURL(u); a.remove(); }, 4000);
 }
 function safeName(s){ return String(s).normalize('NFC').replace(/[ä]/g,'ae').replace(/[ö]/g,'oe').replace(/[ü]/g,'ue').replace(/[Ä]/g,'Ae').replace(/[Ö]/g,'Oe').replace(/[Ü]/g,'Ue').replace(/ß/g,'ss').normalize('NFKD').replace(/[^\w.\- ]+/g,'').replace(/\s+/g,'_'); }
-function printHtml(html){ const p = document.getElementById('print'); p.innerHTML = html; document.body.classList.add('printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('printing'), 500); }, 50); }
+async function printHtml(html, titel = 'Bericht'){
+  try { toast('PDF wird erstellt …'); await pdfZeigen(await htmlZuPdf(html, titel), titel.replace(/[^\wäöüÄÖÜß .-]/g, '') + '.pdf'); toast('Zum Drucken: Teilen → Drucken'); }
+  catch(e){ console.error(e); const p = document.getElementById('print'); p.innerHTML = html; document.body.classList.add('printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('printing'), 500); }, 50); }
+}
 function pickFiles(accept, multiple){
   return new Promise(res => { const i = document.getElementById('filepick'); i.value = ''; i.accept = accept; i.multiple = !!multiple; i.onchange = () => res([...i.files]); i.click(); });
 }
@@ -1518,7 +1521,7 @@ A.jhvPrint = () => {
     ${BEREICHE.filter(B => B.id !== 'neutral').map(B => { const o = d.erg[B.id]; tE += o.ein; tA += o.aus; return tr([B.name, fmt(o.ein), fmt(o.aus), sgn(o.ein - o.aus)], true) + Object.entries(o.kats).map(([k,v]) => tr(['&nbsp;&nbsp;' + esc(byId('kategorien', k)?.name || 'ohne Kategorie'), fmt(v.ein), fmt(v.aus), sgn(v.ein - v.aus)])).join(''); }).join('')}
     ${tr(['Gesamt', fmt(tE), fmt(tA), sgn(tE - tA)], true)}</table>
     <h2>Feste</h2><table><tr><th>Fest</th><th class="num">Einnahmen</th><th class="num">Ausgaben</th><th class="num">Ergebnis</th></tr>${d.feste.map(x => tr([esc(x.f.name) + ' (' + (x.f.art==='intern'?'intern':'extern') + ')', fmt(x.ein), fmt(x.aus), sgn(x.ein - x.aus)])).join('')}</table>
-    <p style="margin-top:30pt">______________________________<br>Kassier/in</p>`);
+    <p style="margin-top:30pt">______________________________<br>Kassier/in</p>`, `Kassenbericht ${y}`);
 };
 
 /* ---------- Jahresexport ---------- */
@@ -1763,7 +1766,7 @@ A.pruefProt = () => {
     <h2>Ergebnis je Bereich</h2><table><tr><th>Bereich</th><th class="num">Einnahmen</th><th class="num">Ausgaben</th><th class="num">Ergebnis</th></tr>${BEREICHE.filter(B => B.id !== 'neutral').map(B => `<tr><td>${B.name}</td><td class="num">${fmt(erg[B.id].ein)}</td><td class="num">${fmt(erg[B.id].aus)}</td><td class="num">${sgn(erg[B.id].ein - erg[B.id].aus)}</td></tr>`).join('')}</table>
     <h2>Rückfragen</h2>${rf.length ? `<table><tr><th>Nr.</th><th>Datum</th><th>Name</th><th class="num">Betrag</th><th>Anmerkung</th></tr>${rf.map(b => `<tr><td>${esc(b.unr || '')}</td><td>${dDE(b.datum)}</td><td>${esc(b.partner || b.text)}</td><td class="num">${sgn(b.betrag)}</td><td>${esc(b.pruefung.notiz)}</td></tr>`).join('')}</table>` : '<p>Keine.</p>'}
     <h2>Bestätigung</h2><p>Die Kasse wurde geprüft. Die Belege lagen vor. ${rf.length ? 'Die oben genannten Rückfragen sind zu klären.' : 'Es gab keine Beanstandungen.'}</p>
-    <p style="margin-top:40pt">______________________________ &nbsp;&nbsp;&nbsp; ______________________________<br>Kassenprüfer/in &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Kassenprüfer/in</p>`);
+    <p style="margin-top:40pt">______________________________ &nbsp;&nbsp;&nbsp; ______________________________<br>Kassenprüfer/in &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Kassenprüfer/in</p>`, `Prüfprotokoll Kassenprüfung ${y}`);
 };
 
 /* =====================================================================
@@ -2582,6 +2585,62 @@ function umbrechen(text, font, size, breite){
   return out;
 }
 
+/* ---------- Berichte als PDF statt window.print ----------
+   Auf dem iPad (App vom Home-Bildschirm) funktioniert window.print() nicht.
+   Einfaches HTML (h1, h2, p, table) wird deshalb als PDF gesetzt und in der
+   Vollbild-Ansicht gezeigt; von dort Teilen → Drucken oder In Dateien sichern. */
+async function htmlZuPdf(html, titel){
+  const { StandardFonts, rgb } = PDFLib, mm = x => x * 72 / 25.4, W = 595.28, H = 841.89, L = mm(18), R = W - mm(18), B = R - L;
+  const doc = await pdfNeu(titel), f = await doc.embedFont(StandardFonts.Helvetica), fb = await doc.embedFont(StandardFonts.HelveticaBold);
+  let pg = doc.addPage([W, H]), y = H - mm(18), seite = 1;
+  const fuss = () => pg.drawText(pdfSafe(`${titel} · Seite ${seite}`), { x: L, y: mm(10), size: 7.5, font: f, color: rgb(.4, .4, .4) });
+  const neueSeite = () => { fuss(); pg = doc.addPage([W, H]); seite++; y = H - mm(18); };
+  const platz = h => { if(y - h < mm(18)) neueSeite(); };
+  const t = (s, x, yy, size, font) => pg.drawText(pdfSafe(s), { x, y: yy, size, font, color: rgb(0, 0, 0) });
+  const text = el => el.textContent.replace(/[ \t\r\n]+/g, ' ').trim();
+  const root = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html').body;
+  for(const el of root.children){
+    const tag = el.tagName;
+    if(tag === 'H1'){ platz(30); t(text(el), L, y - 16, 16, fb); y -= 28; }
+    else if(tag === 'H2'){ platz(40); y -= 6; t(text(el), L, y - 12, 12.5, fb); y -= 22; }
+    else if(tag === 'P'){
+      const roh = el.innerHTML.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '\u00a0').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+      const abstand = parseFloat((el.getAttribute('style') || '').match(/margin-top:\s*(\d+)/)?.[1] || 0);
+      y -= abstand;
+      for(const zeile of roh.split('\n')){ for(const z of umbrechen(zeile.replace(/[ \t]+/g, ' ').trim(), f, 10, B)){ platz(14); t(z, L, y - 10, 10, f); y -= 14; } }
+      y -= 6;
+    }
+    else if(tag === 'TABLE'){
+      const zeilen = [...el.querySelectorAll('tr')]; if(!zeilen.length) continue;
+      const nSp = Math.max(...zeilen.map(r => r.children.length)), zahlB = mm(26);
+      const istZahl = i => zeilen.some(r => r.children[i]?.classList.contains('num'));
+      const breiten = [...Array(nSp)].map((_, i) => i === 0 ? 0 : istZahl(i) ? zahlB : 0);
+      const frei = B - breiten.reduce((a, b) => a + b, 0), offen = breiten.filter(b => !b).length;
+      for(let i = 0; i < nSp; i++) if(!breiten[i]) breiten[i] = frei / offen;
+      const xs = breiten.reduce((a, b, i) => (a.push(i ? a[i - 1] + breiten[i - 1] : L), a), []);
+      for(const r of zeilen){
+        const zellen = [...r.children], kopf = zellen.some(c => c.tagName === 'TH');
+        const fett = kopf || zellen.some(c => /font-weight:\s*bold/.test(c.getAttribute('style') || ''));
+        const font = fett ? fb : f, size = 9.5;
+        const inhalte = zellen.map((c, i) => umbrechen(c.textContent.replace(/[ \t\r\n]+/g, ' ').replace(/^\s+/, m => m.includes('\u00a0') ? '\u00a0\u00a0\u00a0' : ''), font, size, breiten[i] - 6));
+        const h = Math.max(...inhalte.map(z => z.length)) * 12 + 4;
+        platz(h + 2);
+        inhalte.forEach((zs, i) => zs.forEach((z, j) => { const num = zellen[i].classList.contains('num'), ein = /^\s*(&nbsp;|\u00a0)/.test(zellen[i].innerHTML) ? 12 : 0; const w = font.widthOfTextAtSize(pdfSafe(z.trim()), size); t(z.trim(), num ? xs[i] + breiten[i] - 3 - w : xs[i] + 3 + ein, y - 10 - j * 12, size, font); }));
+        y -= h; pg.drawLine({ start:{ x:L, y: y + 1 }, end:{ x:R, y: y + 1 }, thickness: kopf ? .8 : .3, color: rgb(.55, .55, .55) });
+      }
+      y -= 8;
+    }
+  }
+  fuss();
+  return (await pdfFertig(doc)).bytes;
+}
+const TEMPDATEIEN = new Map();
+const holeDatei = id => TEMPDATEIEN.get(id) || store.getFile(id);
+async function pdfZeigen(bytes, name){
+  const id = 'tmp-' + uid(); TEMPDATEIEN.set(id, { id, name, type:'application/pdf', data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+  await belegAnsicht([id], id);
+}
+
 /* =====================================================================
    Ausgangsrechnungen mit E-Rechnung
    - PDF/A-3 mit eingebetteter XML (ZUGFeRD, Profil EN 16931) für alle Empfänger
@@ -3143,10 +3202,10 @@ async function pdfOeffnen(data){
 A.datei = el => belegAnsicht((el.dataset.liste || el.dataset.id).split(','), el.dataset.id, +el.dataset.seite || 1);
 async function belegAnsicht(ids, start, startSeite = 1){
   ids = ids.filter(Boolean); const i = Math.max(0, ids.indexOf(start)); const id = ids[i] || ids[0];
-  const f = await store.getFile(id); if(!f) throw new Error('Die Belegdatei ist auf diesem Gerät nicht vorhanden.');
+  const f = await holeDatei(id); if(!f) throw new Error('Die Belegdatei ist auf diesem Gerät nicht vorhanden.');
   vwZu(); const v = document.getElementById('vw'), bild = /^image/.test(f.type), lauf = VW = { zoom:1, seiten:[], ids, i };
   const nav = ids.length > 1 ? `<button class="btn sm" data-a="vwDatei" data-v="-1" ${i ? '' : 'disabled'} aria-label="Vorherige Datei">‹</button><span class="vdat">Datei ${i + 1}/${ids.length}</span><button class="btn sm" data-a="vwDatei" data-v="1" ${i < ids.length - 1 ? '' : 'disabled'} aria-label="Nächste Datei">›</button>` : '';
-  v.innerHTML = `<div class="vb" tabindex="0"><div class="vs">${bild ? `<img src="${await fileUrl(f.id)}" alt="${esc(f.name)}">` : '<div class="vinfo">Beleg wird geöffnet …</div>'}</div></div>
+  v.innerHTML = `<div class="vb" tabindex="0"><div class="vs">${bild ? `<img src="${await fileUrl(f.id) || URL.createObjectURL(new Blob([f.data], { type:f.type }))}" alt="${esc(f.name)}">` : '<div class="vinfo">Beleg wird geöffnet …</div>'}</div></div>
     <div class="vh"><div class="vn"><span class="vname">${esc(f.name)}</span><span id="vseite"></span></div><div class="vk"><button class="btn sm" data-a="vwZu">Schließen</button><button class="btn sm" data-a="vwZoom" data-v="-1" aria-label="Kleiner">−</button><button class="btn sm" data-a="vwZoom" data-v="1" aria-label="Größer">+</button>${nav}<span class="f1"></span><button class="btn sm" data-a="vwTeilen" data-id="${f.id}">Teilen</button></div></div>`;
   v.classList.add('open'); document.body.style.overflow = 'hidden'; v.querySelector('.vb').focus();
   const vb = v.querySelector('.vb'), vs = v.querySelector('.vs'); vwBreite();
@@ -3167,7 +3226,7 @@ async function belegAnsicht(ids, start, startSeite = 1){
     if(VW !== lauf) return; console.warn(e);
     if(e.name === 'PasswordException'){ vs.innerHTML = '<div class="vinfo">Diese PDF ist mit einem Passwort geschützt. Über „Teilen“ kannst du sie in einer anderen App öffnen.</div>'; return; }
     /* pdf.js nicht verfügbar (z. B. App als einzelne Datei geöffnet): Browser-Anzeige versuchen */
-    vs.innerHTML = `<iframe class="vframe" src="${await fileUrl(f.id)}" title="${esc(f.name)}"></iframe><div class="vinfo" style="padding:12px">Wird nichts angezeigt? Über „Teilen“ kannst du die PDF in einer anderen App öffnen.</div>`;
+    vs.innerHTML = `<iframe class="vframe" src="${(await fileUrl(f.id)) || URL.createObjectURL(new Blob([f.data], { type:f.type }))}" title="${esc(f.name)}"></iframe><div class="vinfo" style="padding:12px">Wird nichts angezeigt? Über „Teilen“ kannst du die PDF in einer anderen App öffnen.</div>`;
   }
 }
 async function zeichne(lauf, doc, s){
@@ -3184,7 +3243,7 @@ A.vwDatei = el => { if(!VW) return; const j = VW.i + +el.dataset.v; if(j >= 0 &&
 function vwZu(){ const v = document.getElementById('vw'); if(!v) return; const war = v.classList.contains('open'); v.classList.remove('open'); v.innerHTML = ''; VW?.io?.disconnect(); VW?.task?.destroy?.().catch(() => {}); VW = null; if(war && !M) document.body.style.overflow = ''; }
 A.vwZu = () => vwZu();
 A.vwTeilen = async el => {
-  const f = await store.getFile(el.dataset.id); if(!f) return;
+  const f = await holeDatei(el.dataset.id); if(!f) return;
   const datei = new File([f.data], f.name, { type:f.type });
   if(navigator.canShare?.({ files:[datei] })){ try { await navigator.share({ files:[datei], title:f.name }); } catch(e){ if(e.name !== 'AbortError') throw e; } return; }
   download(datei, f.name);
@@ -3321,7 +3380,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.8 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.9 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
