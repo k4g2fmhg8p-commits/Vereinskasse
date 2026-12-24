@@ -3380,7 +3380,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.9 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.10 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
@@ -3448,7 +3448,10 @@ A.allesLoeschen = async () => {
     <p>${esc(e.message || e)}</p>
     <p class="small">Das passiert, wenn die Datei in einer <b>Vorschau</b> geöffnet ist (z. B. in der Claude-App, in Mail oder in der Dateien-App) oder im <b>privaten Modus</b> von Safari.</p>
     <p class="small"><b>So klappt es:</b> Die Datei muss über eine Webadresse in Safari geöffnet werden, z. B. über GitHub Pages, euren Webspace oder später das NAS. Danach in Safari „Teilen › Zum Home-Bildschirm“.</p></div>`; return; }
-  try { if(navigator.storage?.persist && !(await navigator.storage.persisted())) navigator.storage.persist(); } catch(_){}
+  try { if(navigator.storage?.persist && !(await navigator.storage.persisted())){
+    const ok = await navigator.storage.persist();
+    if(!ok){ const nochmal = async () => { document.removeEventListener('pointerdown', nochmal, true); try { await navigator.storage.persist(); } catch(_){} };
+      document.addEventListener('pointerdown', nochmal, true); } } } catch(_){}
   render();
   syncStart();
   setTimeout(() => { if(typeof eingangAbarbeiten === 'function') eingangAbarbeiten(); }, 1500);
