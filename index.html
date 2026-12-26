@@ -1464,7 +1464,7 @@ VIEWS.ust = () => {
         ${row(81,'Umsätze zu 19 %', u.kz81n, u.kz81s)}${row(86,'Umsätze zu 7 %', u.kz86n, u.kz86s)}${u.frei ? row('–','Steuerfreie Umsätze (0 %)', u.frei, null) : ''}
         ${row('','Umsatzsteuer gesamt', null, u.ust)}${row(66,'Abziehbare Vorsteuer', null, u.vst)}
         ${row(83, u.zahllast < 0 ? 'Erstattung' : 'Vorauszahlung (Zahllast)', null, u.zahllast, 'sum')}</tbody></table></div>
-      <p class="xs mut">In ELSTER werden die Bemessungsgrundlagen in vollen Euro eingetragen (Kz 81: ${Math.trunc(u.kz81n)} €, Kz 86: ${Math.trunc(u.kz86n)} €); die Steuer rechnet ELSTER selbst. Die USt-Zahlung ans Finanzamt buchst du später im wirtsch. GB unter „Umsatzsteuer Finanzamt“.</p>
+      ${elsterKarte(y, p, u)}
       <div class="row wrap"><button class="btn" data-a="ustCopy">Werte kopieren</button>${ab ? `<span class="tag t-ok" style="font-size:14px">abgegeben am ${dDE(ab)}</span><button class="btn sm ghost" data-a="ustAb" data-v="">zurücksetzen</button>` : `<button class="btn pri" data-a="ustAb" data-v="1">Als abgegeben markieren</button>`}</div>
     </div>
     <div class="card"><div class="row jb"><h3>Zeitraum ${p.name} ${y}</h3><span class="small mut">fällig ${dDE(faellig(y,p))}</span></div>
@@ -1473,6 +1473,24 @@ VIEWS.ust = () => {
 };
 A.ustP = el => { S.ustP = el.dataset.v; rerender(); };
 A.ustAb = async el => { const y = jahr(); SET.ustAbgabe = SET.ustAbgabe || {}; if(el.dataset.v) SET.ustAbgabe[y + '-' + S.ustP] = today(); else delete SET.ustAbgabe[y + '-' + S.ustP]; await saveSettings(); await logIt('USt ' + S.ustP + ' ' + y + (el.dataset.v ? ' als abgegeben markiert' : ' Markierung entfernt'), 'settings', 'main'); rerender(); };
+function elWert(n, ganz){ return ganz ? String(Math.trunc(n)) : n.toFixed(2).replace('.', ','); }
+function elsterKarte(y, p, u){
+  const stnr = SET.vereinsdaten?.steuernr || '';
+  const zeile = (kz, t, v, hinweis = '') => `<tr><td class="mut">${kz}</td><td>${t}${hinweis ? `<div class="xs mut">${hinweis}</div>` : ''}</td><td class="num"><b>${esc(v)}</b></td><td style="width:1%"><button class="btn sm" data-a="elKopie" data-v="${esc(v)}" data-t="${esc(t)}">Kopieren</button></td></tr>`;
+  const felder = [];
+  if(stnr) felder.push(zeile('', 'Steuernummer', stnr));
+  if(u.kz81n) felder.push(zeile(81, 'Umsätze zu 19 % (volle Euro)', elWert(u.kz81n, true)));
+  if(u.kz86n) felder.push(zeile(86, 'Umsätze zu 7 % (volle Euro)', elWert(u.kz86n, true)));
+  if(u.vst) felder.push(zeile(66, 'Vorsteuerbeträge', elWert(u.vst), 'mit Cent'));
+  const kz83 = r2(Math.trunc(u.kz81n) * .19 + Math.trunc(u.kz86n) * .07 - u.vst);
+  return `<div class="card" style="background:var(--soft,#f6f7f9)"><h3>Für ELSTER</h3>
+    <p class="small mut" style="margin:4px 0 8px">Mein ELSTER › Formulare &amp; Leistungen › Alle Formulare › Umsatzsteuer › <b>Umsatzsteuer-Voranmeldung ${y}</b>, Zeitraum <b>${esc(p.name)}</b>. Die Felder stehen hier in derselben Reihenfolge wie im Formular. Felder mit 0 bleiben in ELSTER leer.</p>
+    ${felder.length ? `<div class="scroll"><table class="t"><tbody>${felder.join('')}</tbody></table></div>` : '<div class="empty">In diesem Zeitraum gibt es nichts einzutragen. Eine Nullmeldung ist trotzdem abzugeben, solange das Finanzamt Voranmeldungen verlangt.</div>'}
+    ${u.frei ? `<p class="xs mut">Steuerfreie Umsätze von ${fmt(u.frei)} sind hier nicht aufgeführt, weil die passende Kennzahl vom Grund der Steuerbefreiung abhängt. Bitte selbst zuordnen.</p>` : ''}
+    <p class="small" style="margin-top:8px">Zur Kontrolle: ELSTER sollte als Vorauszahlung (Kz 83) etwa <b>${fmt(kz83)}</b> ausrechnen.${!stnr ? ' <span class="mut">Tipp: Die Steuernummer kannst du unter Einstellungen › Vereinsdaten hinterlegen, dann steht sie hier mit drin.</span>' : ''}</p>
+    <p class="xs mut">Die USt-Zahlung ans Finanzamt buchst du später im wirtsch. GB unter „Umsatzsteuer Finanzamt“. Jahreserklärung und Körperschaftsteuer: <a href="#elster" data-a="go" data-v="elster">Für ELSTER ›</a></p></div>`;
+}
+A.elKopie = async el => { const v = el.dataset.v; try { await navigator.clipboard.writeText(v); toast(el.dataset.t + ' kopiert: ' + v); el.textContent = '✓ Kopiert'; } catch(_){ prompt('Zum Kopieren:', v); } };
 A.ustCopy = async () => {
   const y = jahr(), p = perioden().find(x => x.key === S.ustP), u = ust(periodeVon(y,p), periodeBis(y,p));
   const t = `USt-Voranmeldung ${p.name} ${y} – ${SET.verein}\nKz 81 (19 %): ${Math.trunc(u.kz81n)} € (Steuer ${fmt(u.kz81s)})\nKz 86 (7 %): ${Math.trunc(u.kz86n)} € (Steuer ${fmt(u.kz86s)})\nKz 66 Vorsteuer: ${fmt(u.vst)}\nKz 83 Vorauszahlung: ${fmt(u.zahllast)}`;
@@ -1496,7 +1514,7 @@ VIEWS.berichte = () => {
     return `<tr><td><span class="row"><span class="dot" style="--c:${B.farbe}"></span><b>${B.name}</b></span></td><td class="num">${fmt(o.ein)}</td><td class="num">${fmt(o.aus)}</td><td class="num"><b>${sgn(o.ein - o.aus)}</b></td></tr>${kats}`; }).join('');
   const neutral = d.erg.neutral, ohne = d.erg._ohne;
   return `<div class="top"><div><div class="lbl">${esc(SET.verein)}</div><h1>Kassenbericht ${y}</h1></div>
-    <div class="acts"><button class="btn" data-a="jhvPrint">Drucken / PDF</button><button class="btn pri" data-a="jahresExport">Jahresexport (CSV + Belege)</button></div></div>
+    <div class="acts"><button class="btn" data-a="go" data-v="elster">Für ELSTER</button><button class="btn" data-a="jhvPrint">Drucken / PDF</button><button class="btn pri" data-a="jahresExport">Jahresexport (CSV + Belege)</button></div></div>
     ${offen ? `<div class="note warn" style="margin-bottom:12px">${offen} Umsätze sind noch nicht vollständig zugeordnet – der Bericht ist vorläufig.</div>` : ''}
     <div class="sec">Vermögen</div><div class="scroll"><table class="t"><thead><tr><th>Konto</th><th class="num">01.01.${y}</th><th class="num">31.12.${y}</th><th class="num">Veränderung</th></tr></thead><tbody>
       ${d.konten.map(x => `<tr><td>${esc(x.k.name)}</td><td class="num">${fmt(x.anf)}</td><td class="num">${fmt(x.end)}</td><td class="num">${sgn(x.end - x.anf)}</td></tr>`).join('')}
@@ -3179,6 +3197,79 @@ async function zbPdf(z){
 }
 
 /* =====================================================================
+   Für ELSTER: Werte zum Abtippen/Kopieren (USt-Voranmeldung, USt-Jahreserklärung, Körperschaftsteuer)
+   Keine Direktübertragung – die Werte werden in Mein ELSTER eingefügt.
+   ===================================================================== */
+function elZeile(kz, t, v, hinweis = '', ankreuzen = false){
+  return `<tr><td class="mut" style="width:1%;white-space:nowrap">${kz}</td><td>${t}${hinweis ? `<div class="xs mut">${hinweis}</div>` : ''}</td><td class="num"><b>${esc(v)}</b></td><td style="width:1%">${v === '' || ankreuzen ? (ankreuzen ? '<span class="xs mut">ankreuzen</span>' : '') : `<button class="btn sm" data-a="elKopie" data-v="${esc(v)}" data-t="${esc(t)}">Kopieren</button>`}</td></tr>`;
+}
+function elTabelle(zeilen){ return `<div class="scroll"><table class="t"><tbody>${zeilen.join('')}</tbody></table></div>`; }
+function elKz83(u){ return r2(Math.trunc(u.kz81n) * .19 + Math.trunc(u.kz86n) * .07 - u.vst); }
+function kstGrenze(y){ return y >= 2026 ? 50000 : 45000; }
+function kstDaten(y){
+  const erg = ergebnis(yearBuchungen(y));
+  const ein = id => r2(erg[id].ein), aus = id => r2(erg[id].aus);
+  const gesamt = r2(['ideell','vv','zb','wgb'].reduce((a, id) => a + erg[id].ein, 0));
+  const g = kstGrenze(y), wgbEin = ein('wgb'), zbEin = ein('zb'), gewinn = r2(wgbEin - aus('wgb'));
+  return { erg, gesamt, g, wgbEin, wgbAus: aus('wgb'), zbEin, gewinn, wirtschaftlich: r2(wgbEin + zbEin),
+    ueber: wgbEin + zbEin > g, gk: wgbEin > g && gewinn > 5000, ohne: r2(erg._ohne.ein + erg._ohne.aus) };
+}
+VIEWS.elster = () => {
+  const y = jahr(), tab = S.elTab || 'ust', vd = SET.vereinsdaten || {};
+  const tabs = [['ust','USt-Voranmeldung'],['ustj','USt-Jahreserklärung'],['kst','Körperschaftsteuer']];
+  const stnr = vd.steuernr ? [elZeile('', 'Steuernummer', vd.steuernr)] : [];
+  const tipp = !vd.steuernr ? `<p class="xs mut">Tipp: Hinterlege die Steuernummer unter Einstellungen › Vereinsdaten, dann steht sie hier mit drin.</p>` : '';
+  let inhalt = '';
+  if(tab === 'ust'){
+    inhalt = `<div class="card"><p class="small">Die Voranmeldung findest du je Zeitraum direkt auf der Seite <a href="#ust">USt</a>. Dort steht der Kasten „Für ELSTER“ mit allen Werten zum Kopieren.</p><button class="btn pri" data-a="go" data-v="ust">Zur USt-Voranmeldung</button></div>`;
+  } else if(tab === 'ustj'){
+    const u = ust(y + '-01-01', (y+1) + '-01-01');
+    const P = perioden(), soll = r2(P.reduce((a, p) => a + elKz83(ust(periodeVon(y,p), periodeBis(y,p))), 0));
+    const ab = P.filter(p => SET.ustAbgabe?.[y + '-' + p.key]).length;
+    const z = [...stnr];
+    z.push(elZeile('', 'Umsätze zum Steuersatz von 19 % (Bemessungsgrundlage, volle Euro)', String(Math.trunc(u.kz81n))));
+    if(u.kz86n) z.push(elZeile('', 'Umsätze zum Steuersatz von 7 % (Bemessungsgrundlage, volle Euro)', String(Math.trunc(u.kz86n))));
+    z.push(elZeile('', 'Vorsteuerbeträge aus Rechnungen von anderen Unternehmern', u.vst.toFixed(2).replace('.', ','), 'mit Cent'));
+    z.push(elZeile('', 'Vorauszahlungssoll (Summe der Voranmeldungen)', soll.toFixed(2).replace('.', ','), `aus den ${P.length} Zeiträumen gerechnet · ${ab} davon als abgegeben markiert`));
+    const jahr83 = elKz83(u);
+    inhalt = `<div class="card"><h3>Umsatzsteuererklärung ${y}</h3>
+      <p class="small mut" style="margin:4px 0 8px">Mein ELSTER › Formulare &amp; Leistungen › Alle Formulare › Umsatzsteuer › <b>Umsatzsteuererklärung ${y}</b>. Nur der wirtschaftliche Geschäftsbetrieb zählt. Die Bezeichnungen entsprechen den Zeilen im Formular.</p>
+      ${u.warn.length ? `<div class="note warn">${u.warn.length} Umsätze ohne Steuersatz – vorläufig mit 19 % bzw. ohne Vorsteuer gerechnet.</div>` : ''}
+      ${elTabelle(z)}
+      ${u.frei ? `<p class="xs mut">Steuerfreie Umsätze von ${fmt(u.frei)} sind nicht aufgeführt, weil die Zeile vom Grund der Steuerbefreiung abhängt.</p>` : ''}
+      <p class="small" style="margin-top:8px">Zur Kontrolle: Jahressteuer etwa <b>${fmt(jahr83)}</b>, abzüglich Vorauszahlungssoll ergibt sich eine ${jahr83 - soll >= 0 ? 'Nachzahlung' : 'Erstattung'} von etwa <b>${fmt(Math.abs(r2(jahr83 - soll)))}</b>. Kleine Abweichungen kommen vom Abrunden auf volle Euro je Zeitraum.</p>${tipp}</div>`;
+  } else {
+    const k = kstDaten(y), ja = k.ueber ? 'Ja' : 'Nein';
+    const z1 = [...stnr, elZeile('Z. 1', 'Name der Körperschaft', SET.verein || ''), elZeile('Z. 9', 'Rechtsform', 'eingetragener Verein', 'falls nicht eingetragen: „Verein ohne Rechtspersönlichkeit“'),
+      elZeile('', 'Steuerbefreiung', 'Nr. 9 – Gemeinnützige, mildtätige oder kirchliche Zwecke', k.gk ? '' : 'zusätzlich Haken: „vollumfänglich von der Körperschaftsteuer befreit“', true)];
+    const z2 = [elZeile('Z. 1', 'Prüfungszeitraum', `01.01.${y-2} – 31.12.${y}`, 'bei 3-Jahres-Turnus; die Angaben gelten für das letzte Jahr'),
+      elZeile('Z. 4', 'Zwecke', 'gemeinnützig', vd.zweck ? esc(vd.zweck) : '', true),
+      elZeile('', 'Gesamteinnahmen inkl. USt (alle Bereiche)', k.gesamt.toFixed(2).replace('.', ',')),
+      elZeile('', `Einnahmen aus wirtschaftlichen Geschäftsbetrieben inkl. Zweckbetrieben über ${fmt(k.g)}?`, ja, `zusammen ${fmt(k.wirtschaftlich)}`, true)];
+    if(k.ueber){
+      z2.push(elZeile('', 'Steuerpflichtiger wirtschaftl. Geschäftsbetrieb: Einnahmen inkl. USt', k.wgbEin.toFixed(2).replace('.', ',')));
+      z2.push(elZeile('', 'Steuerpflichtiger wirtschaftl. Geschäftsbetrieb: Ausgaben', k.wgbAus.toFixed(2).replace('.', ',')));
+      z2.push(elZeile('', 'Zweckbetriebe: Einnahmen inkl. USt', k.zbEin.toFixed(2).replace('.', ',')));
+    }
+    z2.push(elZeile('Z. 74', 'Zuwendungen außerhalb der Satzungszwecke (z. B. Geschenke an Mitglieder)?', '', 'selbst beantworten'));
+    inhalt = `<div class="card"><h3>Körperschaftsteuererklärung ${y}</h3>
+      <p class="small mut" style="margin:4px 0 8px">Mein ELSTER › Formulare &amp; Leistungen › Alle Formulare › Körperschaftsteuer › <b>Körperschaftsteuererklärung (KSt 1)</b>, Jahr ${y}. Gemeinnützige Vereine geben sie meist nur alle 3 Jahre ab, für das letzte Jahr des Zeitraums.</p>
+      ${k.ohne ? `<div class="note warn">Es gibt noch Umsätze ohne Bereich (${fmt(k.ohne)}). Bitte erst zuordnen, sonst stimmen die Summen nicht.</div>` : ''}
+      <div class="sec">Hauptvordruck KSt 1</div>${elTabelle(z1)}
+      <div class="sec">Anlage Gem</div>${elTabelle(z2)}
+      ${k.gk ? `<div class="sec">Anlage GK</div>${elTabelle([elZeile('Z. 1', 'Bezeichnung des Betriebs', 'Wirtschaftlicher Geschäftsbetrieb (Feste, Verkauf)'), elZeile('Z. 2', 'Wirtschaftsjahr', `01.01.${y} – 31.12.${y}`), elZeile('Z. 12', 'Gewinn (Einnahmen minus Ausgaben)', k.gewinn.toFixed(2).replace('.', ','))])}
+        <div class="note warn">Einnahmen über der Freigrenze und Gewinn über 5.000 €: Körperschaft- und Gewerbesteuer können anfallen. Die Einnahmenüberschussrechnung geht dann als Anlage EÜR mit.</div>`
+        : `<p class="small" style="margin-top:8px">Anlage GK ist nicht nötig: ${k.wgbEin > k.g ? 'der Gewinn liegt nicht über 5.000 €' : `die Einnahmen des wirtsch. Geschäftsbetriebs (${fmt(k.wgbEin)}) liegen nicht über der Freigrenze von ${fmt(k.g)}`}.</p>`}
+      <p class="xs mut">Selbst ergänzen: Datum der aktuellen Satzung (Anlage Gem Z. 5), Rücklagen zum 31.12. (Teilseite 8), Ort von Sitz und Geschäftsleitung. Danach unter „Belege werden nachgereicht“ den Kassenbericht und die Vermögensaufstellung über das ELSTER-Formular „Belegnachreichung“ schicken.</p>${tipp}</div>`;
+  }
+  return `<div class="top"><div><div class="lbl">${esc(SET.verein)} · Werte zum Einfügen in Mein ELSTER</div><h1>Für ELSTER ${y}</h1></div></div>
+    <div class="chips" style="margin-bottom:12px">${tabs.map(([k, n]) => `<button class="chip ${k===tab?'on':''}" data-a="elTab" data-v="${k}">${n}</button>`).join('')}</div>
+    ${inhalt}
+    <p class="xs mut" style="margin-top:10px">Die App überträgt nichts an das Finanzamt. Bitte die Werte vor dem Absenden in ELSTER prüfen – ich bin kein Steuerberater, die Zuordnung zu den Bereichen entscheidet über die Zahlen.</p>`;
+};
+A.elTab = el => { S.elTab = el.dataset.v; rerender(); };
+
+/* =====================================================================
    Belegansicht im Vollbild – wie in der App „Sanierungskosten“:
    Bilder und ALLE Seiten einer PDF (Safari zeigt in eingebetteten PDFs
    nur die erste Seite, in der Home-Bildschirm-App oft gar nichts).
@@ -3380,7 +3471,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.10 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.11 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
