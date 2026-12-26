@@ -557,7 +557,7 @@ const ic = (n, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" f
 
 const NAV = [
   ['uebersicht','Übersicht','home'],['belege','Belege','beleg'],['bank','Bank','bank'],['kasse','Kasse','kasse'],['feste','Feste','fest'],['firmen','Firmen','firma'],['rechnungen','Rechnungen','rechnung'],
-  ['ust','USt','ust'],['berichte','Berichte','bericht'],['pruefung','Prüfung','pruef'],['einstellungen','Einstellungen','set']
+  ['ust','USt','ust'],['berichte','Berichte','bericht'],['ruecklagen','Rücklagen','bericht'],['pruefung','Prüfung','pruef'],['einstellungen','Einstellungen','set']
 ];
 const VIEWS = {};
 
@@ -3251,6 +3251,11 @@ VIEWS.elster = () => {
       z2.push(elZeile('', 'Steuerpflichtiger wirtschaftl. Geschäftsbetrieb: Ausgaben', k.wgbAus.toFixed(2).replace('.', ',')));
       z2.push(elZeile('', 'Zweckbetriebe: Einnahmen inkl. USt', k.zbEin.toFixed(2).replace('.', ',')));
     }
+    const rs = rlSummen(y);
+    if(rs){ if(rs.zweck) z2.push(elZeile('Teils. 8', 'Rücklagen nach § 62 Abs. 1 Nr. 1 AO (zweckgebunden)', rs.zweck.toFixed(2).replace('.', ','), 'Stand 31.12.')); 
+      if(rs.wieder) z2.push(elZeile('Teils. 8', 'Rücklagen nach § 62 Abs. 1 Nr. 2 AO (Wiederbeschaffung)', rs.wieder.toFixed(2).replace('.', ','), 'Stand 31.12.'));
+      z2.push(elZeile('Teils. 8', 'Freie Rücklage nach § 62 Abs. 1 Nr. 3 AO', rs.frei.toFixed(2).replace('.', ','), 'Stand 31.12.')); }
+    else z2.push(elZeile('Teils. 8', 'Rücklagen', '', `für ${y} noch keine Übersicht – <a href="#ruecklagen" data-a="go" data-v="ruecklagen">unter Rücklagen anlegen</a>`));
     z2.push(elZeile('Z. 74', 'Zuwendungen außerhalb der Satzungszwecke (z. B. Geschenke an Mitglieder)?', '', 'selbst beantworten'));
     inhalt = `<div class="card"><h3>Körperschaftsteuererklärung ${y}</h3>
       <p class="small mut" style="margin:4px 0 8px">Mein ELSTER › Formulare &amp; Leistungen › Alle Formulare › Körperschaftsteuer › <b>Körperschaftsteuererklärung (KSt 1)</b>, Jahr ${y}. Gemeinnützige Vereine geben sie meist nur alle 3 Jahre ab, für das letzte Jahr des Zeitraums.</p>
@@ -3260,7 +3265,7 @@ VIEWS.elster = () => {
       ${k.gk ? `<div class="sec">Anlage GK</div>${elTabelle([elZeile('Z. 1', 'Bezeichnung des Betriebs', 'Wirtschaftlicher Geschäftsbetrieb (Feste, Verkauf)'), elZeile('Z. 2', 'Wirtschaftsjahr', `01.01.${y} – 31.12.${y}`), elZeile('Z. 12', 'Gewinn (Einnahmen minus Ausgaben)', k.gewinn.toFixed(2).replace('.', ','))])}
         <div class="note warn">Einnahmen über der Freigrenze und Gewinn über 5.000 €: Körperschaft- und Gewerbesteuer können anfallen. Die Einnahmenüberschussrechnung geht dann als Anlage EÜR mit.</div>`
         : `<p class="small" style="margin-top:8px">Anlage GK ist nicht nötig: ${k.wgbEin > k.g ? 'der Gewinn liegt nicht über 5.000 €' : `die Einnahmen des wirtsch. Geschäftsbetriebs (${fmt(k.wgbEin)}) liegen nicht über der Freigrenze von ${fmt(k.g)}`}.</p>`}
-      <p class="xs mut">Selbst ergänzen: Datum der aktuellen Satzung (Anlage Gem Z. 5), Rücklagen zum 31.12. (Teilseite 8), Ort von Sitz und Geschäftsleitung. Danach unter „Belege werden nachgereicht“ den Kassenbericht und die Vermögensaufstellung über das ELSTER-Formular „Belegnachreichung“ schicken.</p>${tipp}</div>`;
+      <p class="xs mut">Selbst ergänzen: Datum der aktuellen Satzung (Anlage Gem Z. 5), Ort von Sitz und Geschäftsleitung. Danach unter „Belege werden nachgereicht“ den Kassenbericht und die Vermögensaufstellung über das ELSTER-Formular „Belegnachreichung“ schicken.</p>${tipp}</div>`;
   }
   return `<div class="top"><div><div class="lbl">${esc(SET.verein)} · Werte zum Einfügen in Mein ELSTER</div><h1>Für ELSTER ${y}</h1></div></div>
     <div class="chips" style="margin-bottom:12px">${tabs.map(([k, n]) => `<button class="chip ${k===tab?'on':''}" data-a="elTab" data-v="${k}">${n}</button>`).join('')}</div>
@@ -3268,6 +3273,139 @@ VIEWS.elster = () => {
     <p class="xs mut" style="margin-top:10px">Die App überträgt nichts an das Finanzamt. Bitte die Werte vor dem Absenden in ELSTER prüfen – ich bin kein Steuerberater, die Zuordnung zu den Bereichen entscheidet über die Zahlen.</p>`;
 };
 A.elTab = el => { S.elTab = el.dataset.v; rerender(); };
+
+/* =====================================================================
+   Rücklagen (§ 62 AO) – Übersicht je Jahr für das Finanzamt
+   SET.ruecklagen[jahr] = { aufgestellt, kassier, geldmittel (null = aus Konten), frei:[{jahr, ue}],
+                            freiFest (null = 10 % gerechnet), pos:[{name, betrag, zweck, zeitraum, art}], bemerkung }
+   art: 'zweck' = zweckgebundene Rücklage (§ 62 Abs. 1 Nr. 1 AO), 'wieder' = Wiederbeschaffung (§ 62 Abs. 1 Nr. 2 AO)
+   ===================================================================== */
+const RL_ART = { zweck:'Zweckgebunden (§ 62 Abs. 1 Nr. 1)', wieder:'Wiederbeschaffung (§ 62 Abs. 1 Nr. 2)' };
+function rlJahre(){ const j = Object.keys(SET.ruecklagen || {}).map(Number); return [...new Set(j)].sort((a,b) => b - a); }
+function rlRec(y){ return SET.ruecklagen?.[y] || null; }
+function rlKontenEnde(y){ return r2(D.konten.reduce((a, k) => a + kontoSaldo(k, (y+1) + '-01-01'), 0)); }
+function rlHatBuchungen(y){ return yearBuchungen(y).length > 0; }
+function rlWgbUeberschuss(y){ const e = ergebnis(yearBuchungen(y)).wgb; return r2(e.ein - e.aus); }
+function rlSummen(y){
+  const r = rlRec(y); if(!r) return null;
+  const geld = r.geldmittel ?? (rlHatBuchungen(y) ? rlKontenEnde(y) : 0);
+  const freiRechn = r2(r.frei.reduce((a, f) => a + (Number(f.ue) || 0), 0) * .1);
+  const frei = r.freiFest ?? freiRechn;
+  const zweck = r2(r.pos.filter(p => p.art !== 'wieder').reduce((a, p) => a + (Number(p.betrag) || 0), 0));
+  const wieder = r2(r.pos.filter(p => p.art === 'wieder').reduce((a, p) => a + (Number(p.betrag) || 0), 0));
+  const pos = r2(zweck + wieder);
+  return { geld, geldAuto: r.geldmittel == null, frei, freiRechn, zweck, wieder, pos, gesamt: r2(frei + pos), bar: r2(geld - frei - pos) };
+}
+function rlNeu(y){
+  const vor = rlJahre().filter(j => j < y)[0], v = vor ? rlRec(vor) : null;
+  const rec = { aufgestellt: today(), kassier: SET.vereinsdaten?.kassier || v?.kassier || '', geldmittel: null, freiFest: null, bemerkung: '',
+    frei: v ? v.frei.map(f => ({ ...f })) : [], pos: v ? v.pos.map(p => ({ ...p })) : [] };
+  if(!rec.frei.some(f => f.jahr === y)) rec.frei.push({ jahr: y, ue: rlHatBuchungen(y) ? Math.max(0, rlWgbUeberschuss(y)) : 0 });
+  return rec;
+}
+VIEWS.ruecklagen = () => {
+  const jahre = rlJahre(); if(!S.rlJahr) S.rlJahr = jahre.includes(jahr()) ? jahr() : (jahre[0] || jahr());
+  const y = S.rlJahr, r = rlRec(y), s = rlSummen(y);
+  const neuJ = [jahr(), ...(jahre.length ? [jahre[0] + 1] : [])].filter(j => !jahre.includes(j));
+  const kopf = `<div class="top"><div><div class="lbl">${esc(SET.verein)} · § 62 AO</div><h1>Rücklagen</h1></div>
+    <div class="acts"><button class="btn" data-a="rlImport">Übersicht importieren</button>${r ? `<button class="btn" data-a="rlExport">Als Datei sichern</button><button class="btn pri" data-a="rlPdf">Übersicht als PDF</button>` : ''}</div></div>
+    <div class="chips" style="margin-bottom:12px">${jahre.map(j => `<button class="chip ${j===y?'on':''}" data-a="rlJahr" data-v="${j}">${j}</button>`).join('')}
+      ${[...new Set(neuJ)].map(j => `<button class="chip" data-a="rlAnlegen" data-v="${j}">+ ${j}</button>`).join('')}</div>`;
+  if(!r) return kopf + `<div class="card"><div class="empty">Für ${y} ist noch keine Rücklagen-Übersicht angelegt.<br><br>
+      <button class="btn pri" data-a="rlAnlegen" data-v="${y}">Übersicht ${y} anlegen${jahre.length ? ' (aus dem Vorjahr übernehmen)' : ''}</button></div></div>`;
+  const inp = (attr, val, extra = '') => `<input ${attr} value="${esc(val ?? '')}" ${extra}>`;
+  const ueAuto = rlHatBuchungen(y) ? rlWgbUeberschuss(y) : null;
+  const freiRows = r.frei.map((f, i) => `<tr><td>${inp(`data-rlu="${i}|jahr" inputmode="numeric" style="width:70px"`, f.jahr)}</td>
+      <td class="num">${inp(`data-rlu="${i}|ue" inputmode="decimal" style="width:110px;text-align:right"`, fmt(f.ue))}</td><td class="num">${fmt(r2((Number(f.ue)||0) * .1))}</td>
+      <td style="width:1%"><button class="btn sm ghost" data-a="rlFreiWeg" data-v="${i}" aria-label="Zeile löschen">✕</button></td></tr>`).join('');
+  const posRows = r.pos.map((p, i) => `<div style="border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px">
+      <div class="row" style="gap:8px">${inp(`data-rlp="${i}|name" placeholder="Vorhaben" style="flex:1;min-width:0"`, p.name)}${inp(`data-rlp="${i}|betrag" inputmode="decimal" style="width:120px;text-align:right"`, fmt(p.betrag))}
+        <button class="btn sm ghost" data-a="rlPosWeg" data-v="${i}" aria-label="Rücklage löschen">✕</button></div>
+      <div class="row wrap" style="gap:8px;margin-top:6px"><select data-rlp="${i}|art" style="flex:1;min-width:200px">${Object.entries(RL_ART).map(([k, n]) => `<option value="${k}" ${p.art===k?'selected':''}>${n}</option>`).join('')}</select>
+        ${inp(`data-rlp="${i}|zeitraum" placeholder="Zeitraum, z. B. 2026–2028" style="width:170px"`, p.zeitraum)}</div>
+      <div style="margin-top:6px">${inp(`data-rlp="${i}|zweck" placeholder="Zweck / Bemerkung" style="width:100%"`, p.zweck)}</div></div>`).join('');
+
+  return kopf + `<div class="g2" style="align-items:start"><div class="stack">
+    <div class="card"><div class="row wrap" style="gap:10px">
+      <label class="field"><span>Aufgestellt am</span>${inp('data-rlf="aufgestellt" type="date"', r.aufgestellt)}</label>
+      <label class="field"><span>Kassier</span>${inp('data-rlf="kassier"', r.kassier)}</label></div></div>
+    <div class="card"><h3>Freie Rücklage (§ 62 Abs. 1 Nr. 3 AO)</h3>
+      <p class="xs mut" style="margin:4px 0 8px">10 % vom Überschuss des wirtschaftlichen Bereichs je Jahr, wie in eurer bisherigen Übersicht.</p>
+      <div class="scroll"><table class="t"><thead><tr><th>Jahr</th><th class="num">Überschuss wirt. Bereich</th><th class="num">10 %</th><th></th></tr></thead><tbody>${freiRows}
+        <tr class="sum"><td>Summe</td><td></td><td class="num">${fmt(s.freiRechn)}</td><td></td></tr></tbody></table></div>
+      <div class="row wrap" style="margin-top:8px"><button class="btn sm" data-a="rlFreiNeu">+ Jahr</button>
+        ${ueAuto !== null ? `<button class="btn sm" data-a="rlFreiAuto">Überschuss ${y} aus Buchungen (${fmt(ueAuto)})</button>` : ''}</div>
+      <label class="field" style="margin-top:10px"><span>Angesetzte freie Rücklage (leer = ${fmt(s.freiRechn)})</span>${inp('data-rlf="freiFest" inputmode="decimal" placeholder="gerechneter Wert"', r.freiFest == null ? '' : fmt(r.freiFest))}</label></div>
+    <div class="card"><h3>Zweck- und Wiederbeschaffungsrücklagen (§ 62 Abs. 1 Nr. 1 und 2 AO)</h3>
+      ${posRows || '<p class="mut small">Noch keine Rücklagen.</p>'}
+      <div class="row jb" style="margin-top:10px"><b>Summe</b><b>${fmt(s.pos)}</b></div>
+      <button class="btn sm" style="margin-top:8px" data-a="rlPosNeu">+ Rücklage</button></div>
+    <div class="card"><h3>Bemerkung</h3><textarea data-rlf="bemerkung" rows="4" style="width:100%" placeholder="z. B. Vorstandsbeschluss vom …, Stand der Vorhaben">${esc(r.bemerkung)}</textarea></div>
+  </div>
+  <div class="card"><h3>Übersicht zum 31.12.${y}</h3><div class="scroll"><table class="t"><tbody>
+      <tr><td>Geldmittel zum 31.12.${y}${s.geldAuto ? `<div class="xs mut">${rlHatBuchungen(y) ? 'aus den Kontoständen der App' : 'keine Buchungen – bitte eintragen'}</div>` : '<div class="xs mut">von Hand eingetragen</div>'}</td>
+        <td class="num">${inp(`data-rlf="geldmittel" inputmode="decimal" style="width:120px;text-align:right" placeholder="${fmt(s.geld)}"`, s.geldAuto ? '' : fmt(r.geldmittel))}</td></tr>
+      <tr><td>Freie Rücklage § 62 Abs. 1 Nr. 3</td><td class="num">${fmt(s.frei)}</td></tr>
+      ${s.zweck ? `<tr><td>Zweckgebundene Rücklagen § 62 Abs. 1 Nr. 1</td><td class="num">${fmt(s.zweck)}</td></tr>` : ''}
+      ${s.wieder ? `<tr><td>Wiederbeschaffungsrücklagen § 62 Abs. 1 Nr. 2</td><td class="num">${fmt(s.wieder)}</td></tr>` : ''}
+      <tr class="sum"><td>Rücklagen gesamt</td><td class="num">${fmt(s.gesamt)}</td></tr>
+      <tr><td><b>Notwendige Barmittel für die Jahresabwicklung</b><div class="xs mut">laufender Unterhalt = Geldmittel − Rücklagen</div></td><td class="num"><b class="${s.bar < 0 ? 'neg' : ''}">${fmt(s.bar)}</b></td></tr>
+    </tbody></table></div>
+    ${s.bar < 0 ? '<div class="note warn">Die Rücklagen sind höher als die vorhandenen Geldmittel. Bitte Beträge prüfen.</div>' : ''}
+    ${!s.geldAuto && rlHatBuchungen(y) && Math.abs(r.geldmittel - rlKontenEnde(y)) > 0.009 ? `<p class="xs mut">Laut Kontoständen der App: ${fmt(rlKontenEnde(y))}. <button class="btn sm ghost" data-a="rlGeldAuto">übernehmen</button></p>` : ''}
+    <p class="xs mut" style="margin-top:8px">Diese Werte stehen auch unter „Für ELSTER“ bei der Körperschaftsteuer (Anlage Gem, Rücklagen).</p>
+    <details style="margin-top:10px"><summary class="small" style="cursor:pointer">Übersicht ${y} löschen</summary><button class="btn sm" style="margin-top:6px;color:var(--red)" data-a="rlWeg">Endgültig löschen</button></details></div></div>`;
+};
+VIEWS.ruecklagen.after = () => {
+  document.querySelectorAll('[data-rlf],[data-rlp],[data-rlu]').forEach(el => el.addEventListener('change', async () => {
+    const r = rlRec(S.rlJahr); if(!r) return;
+    const zahl = v => { const n = parseNum(v); return isNaN(n) ? 0 : r2(n); };
+    if(el.dataset.rlf){ const f = el.dataset.rlf, v = el.value.trim();
+      if(f === 'geldmittel' || f === 'freiFest') r[f] = v === '' ? null : zahl(v); else r[f] = v; }
+    else if(el.dataset.rlp){ const [i, f] = el.dataset.rlp.split('|'); r.pos[i][f] = f === 'betrag' ? zahl(el.value) : el.value.trim(); }
+    else { const [i, f] = el.dataset.rlu.split('|'); r.frei[i][f] = f === 'jahr' ? parseInt(el.value) || 0 : zahl(el.value); if(f === 'jahr') r.frei.sort((a,b) => a.jahr - b.jahr); }
+    await saveSettings(); rerender();
+  }));
+};
+async function rlSpeichern(text){ await saveSettings(); if(text) await logIt(text, 'settings', 'main'); rerender(); }
+A.rlJahr = el => { S.rlJahr = +el.dataset.v; rerender(); };
+A.rlAnlegen = async el => { const y = +el.dataset.v; SET.ruecklagen = SET.ruecklagen || {}; SET.ruecklagen[y] = rlNeu(y); S.rlJahr = y; await rlSpeichern('Rücklagen-Übersicht ' + y + ' angelegt'); };
+A.rlPosNeu = async () => { rlRec(S.rlJahr).pos.push({ name:'', betrag:0, zweck:'', zeitraum:'', art:'zweck' }); await rlSpeichern(); };
+A.rlPosWeg = async el => { rlRec(S.rlJahr).pos.splice(+el.dataset.v, 1); await rlSpeichern(); };
+A.rlFreiNeu = async () => { const r = rlRec(S.rlJahr), j = Math.max(S.rlJahr - 1, ...r.frei.map(f => f.jahr)) + 1; r.frei.push({ jahr: Math.min(j, S.rlJahr), ue: 0 }); r.frei.sort((a,b) => a.jahr - b.jahr); await rlSpeichern(); };
+A.rlFreiWeg = async el => { rlRec(S.rlJahr).frei.splice(+el.dataset.v, 1); await rlSpeichern(); };
+A.rlFreiAuto = async () => { const y = S.rlJahr, r = rlRec(y), ue = Math.max(0, rlWgbUeberschuss(y)), f = r.frei.find(x => x.jahr === y);
+  if(f) f.ue = ue; else { r.frei.push({ jahr: y, ue }); r.frei.sort((a,b) => a.jahr - b.jahr); } await rlSpeichern(); toast('Überschuss ' + y + ': ' + fmt(ue)); };
+A.rlGeldAuto = async () => { rlRec(S.rlJahr).geldmittel = null; await rlSpeichern(); };
+A.rlWeg = async () => { if(!confirm('Rücklagen-Übersicht ' + S.rlJahr + ' löschen?')) return; delete SET.ruecklagen[S.rlJahr]; const y = S.rlJahr; S.rlJahr = null; await rlSpeichern('Rücklagen-Übersicht ' + y + ' gelöscht'); };
+A.rlExport = () => download(new Blob([JSON.stringify({ typ:'vereinskasse-ruecklagen', version:1, ruecklagen: SET.ruecklagen }, null, 1)], { type:'application/json' }), 'Ruecklagen ' + (SET.verein || '') + '.json');
+A.rlImport = async () => {
+  const [f] = await pickFiles('.json,application/json'); if(!f) return;
+  try { const d = JSON.parse(await f.text()); if(d.typ !== 'vereinskasse-ruecklagen' || !d.ruecklagen) throw new Error('Das ist keine Rücklagen-Datei.');
+    const neu = Object.keys(d.ruecklagen), da = neu.filter(y => SET.ruecklagen?.[y]);
+    if(da.length && !confirm(`Für ${da.join(', ')} gibt es schon eine Übersicht. Überschreiben?`)) return;
+    SET.ruecklagen = { ...(SET.ruecklagen || {}), ...d.ruecklagen }; S.rlJahr = Math.max(...neu.map(Number));
+    await rlSpeichern('Rücklagen importiert: ' + neu.join(', ')); toast(neu.length + ' Jahre übernommen');
+  } catch(e){ toast('Import fehlgeschlagen: ' + e.message); }
+};
+A.rlPdf = () => {
+  const y = S.rlJahr, r = rlRec(y), s = rlSummen(y), z = (t, v, b) => `<tr><td>${b ? '<b>' + t + '</b>' : t}</td><td class="num">${b ? '<b>' + fmt(v) + '</b>' : fmt(v)}</td></tr>`;
+  const html = `<h1>Übersicht Rücklagenbildung ${esc(SET.verein)} ${y}</h1>
+    <p>Aufgestellt am ${dDE(r.aufgestellt)}${r.kassier ? ' (Kassier: ' + esc(r.kassier) + ')' : ''}</p>
+    <h2>Übersicht zum 31.12.${y}</h2><table><tr><th>Position</th><th class="num">Euro</th></tr>
+      ${z('Aktuelle Geldmittel zum 31.12.' + y, s.geld)}${z('Notwendige Barmittel für die Jahresabwicklung (laufender Unterhalt)', s.bar)}
+      ${z('Freie Rücklage § 62 Abs. 1 Nr. 3 AO', s.frei)}${s.zweck ? z('Zweckgebundene Rücklagen § 62 Abs. 1 Nr. 1 AO', s.zweck) : ''}${s.wieder ? z('Wiederbeschaffungsrücklagen § 62 Abs. 1 Nr. 2 AO', s.wieder) : ''}
+      ${z('Rücklagen gesamt', s.gesamt, true)}</table>
+    <h2>Freie Rücklage: 10 % vom Überschuss des wirtschaftlichen Bereichs</h2><table><tr><th>Jahr</th><th class="num">Überschuss</th><th class="num">10 %</th></tr>
+      ${r.frei.map(f => `<tr><td>${f.jahr}</td><td class="num">${fmt(f.ue)}</td><td class="num">${fmt(r2(f.ue * .1))}</td></tr>`).join('')}
+      <tr><td><b>Summe</b></td><td></td><td class="num"><b>${fmt(s.freiRechn)}</b></td></tr></table>
+      ${r.freiFest != null ? `<p>Angesetzt: ${fmt(r.freiFest)} €</p>` : ''}
+    <h2>Zweck- und Wiederbeschaffungsrücklagen</h2><table><tr><th>Vorhaben</th><th>Zeitraum</th><th class="num">Betrag</th></tr>
+      ${r.pos.map(p => `<tr><td>${esc(p.name)}${p.zweck ? ' – ' + esc(p.zweck) : ''} (${p.art === 'wieder' ? '§ 62 Abs. 1 Nr. 2' : '§ 62 Abs. 1 Nr. 1'})</td><td>${esc(p.zeitraum || '')}</td><td class="num">${fmt(p.betrag)}</td></tr>`).join('')}
+      <tr><td><b>Summe</b></td><td></td><td class="num"><b>${fmt(s.pos)}</b></td></tr></table>
+    ${r.bemerkung ? `<h2>Bemerkung</h2>${r.bemerkung.split('\n').map(t => `<p>${esc(t)}</p>`).join('')}` : ''}`;
+  printHtml(html, `Rücklagenbildung ${y}`);
+};
 
 /* =====================================================================
    Belegansicht im Vollbild – wie in der App „Sanierungskosten“:
@@ -3471,7 +3609,7 @@ VIEWS.einstellungen = () => {
     <details class="card"><summary style="cursor:pointer"><b>Änderungsprotokoll</b> <span class="small mut">(${D.log.length} Einträge)</span></summary><div class="small" style="margin-top:8px;max-height:400px;overflow:auto">${[...D.log].sort((a,b) => b.ts.localeCompare(a.ts)).slice(0,300).map(l => `<div>${new Date(l.ts).toLocaleString('de-DE')} – ${esc(l.aktion)}</div>`).join('')}</div></details>
 
     <details class="card"><summary style="cursor:pointer;color:var(--red)"><b>Gefahrenzone</b></summary><p class="small">Löscht alle Daten auf diesem Gerät. Vorher ein Backup machen!</p><button class="btn warn" data-a="allesLoeschen">Alle Daten löschen</button></details>
-    <p class="xs mut">Vereinskasse · Version 1.11 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
+    <p class="xs mut">Vereinskasse · Version 1.12 · Speicher: Browser (IndexedDB). Die Speicherschicht ist austauschbar – eine Cloud-Datenbank kann später angebunden werden.</p>
   </div>`;
 };
 VIEWS.einstellungen.after = async () => {
